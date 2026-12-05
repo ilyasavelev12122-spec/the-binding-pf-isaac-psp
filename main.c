@@ -1,15 +1,22 @@
 #include <pspkernel.h>
-#include <pspdebug.h>
-#include <pspctrl.h>
 #include <pspdisplay.h>
+#include <pspctrl.h>
+#include <pspgu.h>
 #include <math.h>
-#include <oslib/oslib.h>
 
-PSP_MODULE_INFO("HotlineMiamiPSP", 0, 1, 1);
+PSP_MODULE_INFO("HotlinePSP", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define SCREEN_W 480
 #define SCREEN_H 272
+#define BUF_WIDTH 512
+
+static unsigned int __attribute__((aligned(16))) list[262144];
+
+typedef struct {
+    short x, y;
+    unsigned int color;
+} Vertex;
 
 typedef struct { float x, y, angle; int hp; int lastShot; int isDead; } Player;
 typedef struct { float x, y; int hp; int lastShot; int isDead; } Enemy;
@@ -24,28 +31,55 @@ Enemy enemies[3] = {
 Bullet bullets[30];
 int bulletCount = 0;
 
+// Массив для двух вершин (прямоугольник)
+Vertex rectVertices[2] __attribute__((aligned(16)));
+
 int checkWallCollision(float x, float y) {
     if (x < 10 || x > SCREEN_W - 20 || y < 10 || y > SCREEN_H - 20) return 1;
     return 0;
 }
 
-int main() {
-    oslInit(0);
-    oslInitGfx(OSL_PF_8888, 1);
-    oslInitAudio();
+void drawRect(float x, float y, float w, float h, unsigned int color) {
+    rectVertices[0].x = x;
+    rectVertices[0].y = y;
+    rectVertices[0].color = color;
+    rectVertices[1].x = x + w;
+    rectVertices[1].y = y + h;
+    rectVertices[1].color = color;
     
+    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, rectVertices);
+}
+
+int main() {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     
+    void* frameBuffer = (void*)0;
+    void* depthBuffer = (void*)0x110000;
+    
+    sceGuInit();
+    sceGuStart(GU_DIRECT, list);
+    sceGuDrawBuffer(GU_PSM_8888, frameBuffer, BUF_WIDTH);
+    sceGuDispBuffer(SCREEN_W, SCREEN_H, frameBuffer, BUF_WIDTH);
+    sceGuDepthBuffer(depthBuffer, BUF_WIDTH);
+    sceGuOffset(2048 - (SCREEN_W/2), 2048 - (SCREEN_H/2));
+    sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
+    sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+
     SceCtrlData pad;
-    OSL_COLOR colRed = {255, 0, 0};
-    OSL_COLOR colWhite = {255, 255, 255};
-    OSL_COLOR colBlue = {0, 0, 255};
-    OSL_COLOR colYellow = {255, 255, 0};
 
     while (1) {
-        oslStartDrawing();
-        oslClearScreen(RGB(20, 20, 20)); // Темный фон
+        sceGuStart(GU_DIRECT, list);
+        sceGuClearColor(0xFF1A1A2E);
+        sceGuClear(GU_COLOR_BUFFER_BIT);
         
         sceCtrlReadBufferPositive(&pad, 1);
         
@@ -60,10 +94,8 @@ int main() {
             if (!checkWallCollision(player.x + moveX, player.y)) player.x += moveX;
             if (!checkWallCollision(player.x, player.y + moveY)) player.y += moveY;
 
-            // Поворот (Стик или кнопки)
             player.angle = atan2f(pad.Ly - 128, pad.Lx - 128);
 
-            // Стрельба
             if ((pad.Buttons & PSP_CTRL_CROSS) && player.lastShot <= 0 && bulletCount < 30) {
                 bullets[bulletCount].x = player.x;
                 bullets[bulletCount].y = player.y;
@@ -128,55 +160,43 @@ int main() {
         }
 
         // --- ОТРИСОВКА ---
-        // Стены (Рамка)
-        oslDrawFillRect(0, 0, SCREEN_W, 10, colBlue);
-        oslDrawFillRect(0, SCREEN_H - 10, SCREEN_W, 10, colBlue);
-        oslDrawFillRect(0, 0, 10, SCREEN_H, colBlue);
-        oslDrawFillRect(SCREEN_W - 10, 0, 10, SCREEN_H, colBlue);
+        drawRect(0, 0, SCREEN_W, 10, 0xFF0000FF);
+        drawRect(0, SCREEN_H - 10, SCREEN_W, 10, 0xFF0000FF);
+        drawRect(0, 0, 10, SCREEN_H, 0xFF0000FF);
+        drawRect(SCREEN_W - 10, 0, 10, SCREEN_H, 0xFF0000FF);
 
-        // Враги
         for (int e = 0; e < 3; e++) {
-            if (!enemies[e].isDead) {
-                oslDrawFillRect(enemies[e].x - 6, enemies[e].y - 6, 12, 12, colRed);
-            } else {
-                oslDrawFillRect(enemies[e].x - 6, enemies[e].y - 6, 12, 12, RGB(100, 0, 0));
-            }
+            if (!enemies[e].isDead) drawRect(enemies[e].x - 6, enemies[e].y - 6, 12, 12, 0xFFFF0000);
+            else drawRect(enemies[e].x - 6, enemies[e].y - 6, 12, 12, 0xFF640000);
         }
 
-        // Игрок
-        if (!player.isDead) {
-            oslDrawFillRect(player.x - 6, player.y - 6, 12, 12, colWhite);
-        }
+        if (!player.isDead) drawRect(player.x - 6, player.y - 6, 12, 12, 0xFFFFFFFF);
 
-        // Пули
         for (int i = 0; i < bulletCount; i++) {
-            if (bullets[i].enemy) {
-                oslDrawFillRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, colRed);
-            } else {
-                oslDrawFillRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, colYellow);
-            }
+            if (bullets[i].enemy) drawRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, 0xFFFF0000);
+            else drawRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, 0xFFFFFF00);
         }
 
-        // HP
-        oslDrawFillRect(15, 15, 100, 10, colRed);
-        oslDrawFillRect(15, 15, player.hp, 10, RGB(0, 255, 0));
+        drawRect(15, 15, 100, 10, 0xFFFF0000);
+        drawRect(15, 15, player.hp, 10, 0xFF00FF00);
 
-        // Смерть и рестарт
         if (player.isDead) {
-            oslDrawString(180, 130, "YOU DIED");
-            oslDrawString(150, 150, "Press START to restart");
-            oslEndDrawing();
-            oslSyncFrame();
+            drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000);
+            sceGuFinish();
+            sceGuSync(0, 0);
+            sceDisplayWaitVblankStart();
+            sceGuSwapBuffers();
             while (!(pad.Buttons & PSP_CTRL_START)) { sceCtrlReadBufferPositive(&pad, 1); }
-            
-            // Рестарт
             player.hp = 100; player.isDead = 0; player.x = 240; player.y = 136;
             for(int e = 0; e < 3; e++) { enemies[e].hp = 1; enemies[e].isDead = 0; }
             bulletCount = 0;
+            continue;
         }
 
-        oslEndDrawing();
-        oslSyncFrame();
+        sceGuFinish();
+        sceGuSync(0, 0);
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
     }
     return 0;
 }
