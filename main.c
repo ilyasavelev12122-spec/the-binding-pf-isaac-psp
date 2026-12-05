@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-PSP_MODULE_INFO("RaycasterPSP", 0, 1, 1);
+PSP_MODULE_INFO("GeometryDashPSP", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define SCREEN_W 480
@@ -14,70 +14,57 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
-#define MAP_W 16
-#define MAP_H 16
+// Игрок
+typedef struct {
+    float x, y;
+    float vy; // Скорость по Y (гравитация)
+    int isGrounded;
+} Player;
 
-int map[MAP_H][MAP_W] = {
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
-};
+Player player = { 100.0f, 200.0f, 0.0f, 1 };
 
-float playerX = 2.0f;
-float playerY = 2.0f;
-float playerAngle = 0.0f;
+// Препятствия (Шипы)
+typedef struct {
+    float x, y;
+    float w, h;
+    int active;
+} Spike;
 
-float enemyX = 6.5f;
-float enemyY = 6.5f;
-int enemyAlive = 1;
-float enemyDir = 1.0f;
-float enemyTimer = 0.0f;
+#define MAX_SPIKES 10
+Spike spikes[MAX_SPIKES];
 
-#define TEX_SIZE 16
-unsigned int texture[TEX_SIZE][TEX_SIZE];
+// Параметры игры
+float gameSpeed = 5.0f;
+int score = 0;
+int gameOver = 0;
+float spawnTimer = 0.0f;
 
-unsigned char enemySprite[16][16] = {
-    {0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0},
-    {0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0},
-    {0,0,0,1,1,3,3,3,1,1,0,0,0,0,0,0},
-    {0,0,1,1,3,1,3,1,3,1,1,0,0,0,0,0},
-    {0,0,1,1,3,3,3,3,3,1,1,0,0,0,0,0},
-    {0,0,1,1,1,3,3,3,1,1,1,0,0,0,0,0},
-    {0,0,0,1,1,1,1,1,1,1,0,0,0,0,0,0},
-    {0,0,0,0,1,2,2,2,1,0,0,0,0,0,0,0},
-    {0,0,0,1,2,2,2,2,2,1,0,0,0,0,0,0},
-    {0,0,1,2,2,2,2,2,2,2,1,0,0,0,0,0},
-    {0,0,1,2,2,2,2,2,2,2,1,0,0,0,0,0},
-    {0,0,1,2,2,1,1,1,2,2,1,0,0,0,0,0},
-    {0,0,1,2,2,1,0,1,2,2,1,0,0,0,0,0},
-    {0,0,0,1,1,0,0,0,1,1,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
-};
-
-float zBuffer[SCREEN_W];
-
-void generateTexture() {
-    for (int y = 0; y < TEX_SIZE; y++) {
-        for (int x = 0; x < TEX_SIZE; x++) {
-            if (y == 0 || y == 8 || (x == 0 && y < 8) || (x == 8 && y >= 8)) {
-                texture[y][x] = 0xFF333333;
-            } else {
-                texture[y][x] = 0xFFAA4444;
+// Функция рисования прямоугольника
+void drawRect(int x, int y, int w, int h, unsigned int color) {
+    for (int i = y; i < y + h; i++) {
+        for (int j = x; j < x + w; j++) {
+            if (i >= 0 && i < SCREEN_H && j >= 0 && j < SCREEN_W) {
+                frameBuffer[i * BUF_WIDTH + j] = color;
             }
+        }
+    }
+}
+
+// Проверка коллизий (AABB)
+int checkCollision(float x1, float y1, float w1, float h1, float x2, float y2, float w2, float h2) {
+    return (x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2);
+}
+
+// Спавн нового шипа
+void spawnSpike() {
+    for (int i = 0; i < MAX_SPIKES; i++) {
+        if (!spikes[i].active) {
+            spikes[i].x = SCREEN_W + 20;
+            spikes[i].y = 220; // На земле
+            spikes[i].w = 20;
+            spikes[i].h = 20;
+            spikes[i].active = 1;
+            break;
         }
     }
 }
@@ -85,153 +72,118 @@ void generateTexture() {
 int main() {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-    generateTexture();
+    srand(time(NULL));
     
+    // Инициализация шипов
+    for (int i = 0; i < MAX_SPIKES; i++) {
+        spikes[i].active = 0;
+    }
+
     SceCtrlData pad;
+    int jumpReleased = 1; // Флаг для защиты от зажатия кнопки
 
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
-            if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF444444;
-            else frameBuffer[i] = 0xFF222222;
-        }
+        // Очистка экрана (темно-синий фон как в оригинале)
+        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF1A1A2E;
 
-        float moveSpeed = 0.05f;
-        float rotSpeed = 0.05f;
+        if (!gameOver) {
+            // 1. Управление и физика игрока
+            if ((pad.Buttons & PSP_CTRL_CROSS) && player.isGrounded && jumpReleased) {
+                player.vy = -9.0f; // Сила прыжка
+                player.isGrounded = 0;
+                jumpReleased = 0; // Блокируем прыжок, пока не отпустят кнопку
+            }
+            if (!(pad.Buttons & PSP_CTRL_CROSS)) {
+                jumpReleased = 1; // Разрешаем прыжок при отпускании
+            }
 
-        if (pad.Ly < 64) {
-            float nextX = playerX + cosf(playerAngle) * moveSpeed;
-            float nextY = playerY + sinf(playerAngle) * moveSpeed;
-            if (map[(int)nextY][(int)nextX] == 0) { playerX = nextX; playerY = nextY; }
-        }
-        if (pad.Ly > 192) {
-            float nextX = playerX - cosf(playerAngle) * moveSpeed;
-            float nextY = playerY - sinf(playerAngle) * moveSpeed;
-            if (map[(int)nextY][(int)nextX] == 0) { playerX = nextX; playerY = nextY; }
-        }
-        if (pad.Lx < 64) playerAngle -= rotSpeed;
-        if (pad.Lx > 192) playerAngle += rotSpeed;
-        if (pad.Buttons & PSP_CTRL_LTRIGGER) playerAngle -= rotSpeed;
-        if (pad.Buttons & PSP_CTRL_RTRIGGER) playerAngle += rotSpeed;
+            // Гравитация
+            player.vy += 0.6f; // Ускорение падения
+            player.y += player.vy;
 
-        if (enemyAlive) {
-            enemyTimer += 0.01f;
-            if (enemyTimer > 3.0f) { enemyDir *= -1.0f; enemyTimer = 0.0f; }
-            float nextEnemyX = enemyX + enemyDir * 0.02f;
-            if (map[(int)enemyY][(int)nextEnemyX] == 0) {
-                enemyX = nextEnemyX;
-            } else {
-                enemyDir *= -1.0f;
-                enemyTimer = 0.0f;
+            // Проверка земли
+            if (player.y >= 220.0f) {
+                player.y = 220.0f;
+                player.vy = 0.0f;
+                player.isGrounded = 1;
+            }
+
+            // 2. Движение шипов и спавн
+            spawnTimer += 1.0f;
+            if (spawnTimer > 90.0f) { // Спавн раз в 1.5 секунды
+                spawnSpike();
+                spawnTimer = 0.0f;
+                gameSpeed += 0.1f; // Постепенно ускоряем игру
+            }
+
+            for (int i = 0; i < MAX_SPIKES; i++) {
+                if (spikes[i].active) {
+                    spikes[i].x -= gameSpeed;
+                    
+                    // Если шип улетел за экран — отключаем и добавляем очки
+                    if (spikes[i].x < -30) {
+                        spikes[i].active = 0;
+                        score += 10;
+                    }
+
+                    // Проверка столкновения с игроком
+                    // (Немного уменьшаем хитбокс игрока для честности)
+                    if (checkCollision(player.x + 4, player.y + 4, 24, 24, spikes[i].x, spikes[i].y + 4, spikes[i].w, spikes[i].h - 4)) {
+                        gameOver = 1;
+                    }
+                }
+            }
+        } else {
+            // Экран смерти
+            drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88FF0000); // Красная вспышка
+            drawRect(SCREEN_W/2 - 100, SCREEN_H/2 - 40, 200, 80, 0xFF222222);
+            
+            if (pad.Buttons & PSP_CTRL_START) {
+                // Рестарт
+                gameOver = 0;
+                score = 0;
+                gameSpeed = 5.0f;
+                player.y = 200.0f;
+                player.vy = 0.0f;
+                player.isGrounded = 1;
+                for (int i = 0; i < MAX_SPIKES; i++) spikes[i].active = 0;
             }
         }
 
-        for (int x = 0; x < SCREEN_W; x++) {
-            float cameraX = 2 * x / (float)SCREEN_W - 1;
-            float rayDirX = cosf(playerAngle) - sinf(playerAngle) * cameraX;
-            float rayDirY = sinf(playerAngle) + cosf(playerAngle) * cameraX;
-            
-            int mapX = (int)playerX;
-            int mapY = (int)playerY;
-            float sideDistX, sideDistY;
-            float deltaDistX = fabsf(1 / rayDirX);
-            float deltaDistY = fabsf(1 / rayDirY);
-            int stepX, stepY, hit = 0, side;
-            
-            if (rayDirX < 0) { stepX = -1; sideDistX = (playerX - mapX) * deltaDistX; }
-            else { stepX = 1; sideDistX = (mapX + 1.0f - playerX) * deltaDistX; }
-            if (rayDirY < 0) { stepY = -1; sideDistY = (playerY - mapY) * deltaDistY; }
-            else { stepY = 1; sideDistY = (mapY + 1.0f - playerY) * deltaDistY; }
-            
-            while (hit == 0) {
-                if (sideDistX < sideDistY) { sideDistX += deltaDistX; mapX += stepX; side = 0; }
-                else { sideDistY += deltaDistY; mapY += stepY; side = 1; }
-                if (map[mapY][mapX] > 0) hit = 1;
-            }
-            
-            float perpWallDist;
-            if (side == 0) perpWallDist = (mapX - playerX + (1 - stepX) / 2) / rayDirX;
-            else           perpWallDist = (mapY - playerY + (1 - stepY) / 2) / rayDirY;
-            
-            zBuffer[x] = perpWallDist;
+        // 3. Отрисовка
+        // Земля (серый блок)
+        drawRect(0, 240, SCREEN_W, SCREEN_H - 240, 0xFF444444);
+        
+        // Игрок (Ярко-желтый квадрат с черным контуром)
+        drawRect((int)player.x, (int)player.y, 28, 28, 0xFF000000); // Контур
+        drawRect((int)player.x + 2, (int)player.y + 2, 24, 24, 0xFFFFD700); // Тело
+        // Глаза
+        drawRect((int)player.x + 16, (int)player.y + 8, 6, 6, 0xFFFFFFFF);
+        drawRect((int)player.x + 18, (int)player.y + 10, 4, 4, 0xFF000000);
 
-            int lineHeight = (int)(SCREEN_H / perpWallDist);
-            int drawStart = -lineHeight / 2 + SCREEN_H / 2;
-            if(drawStart < 0) drawStart = 0;
-            int drawEnd = lineHeight / 2 + SCREEN_H / 2;
-            if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
-            
-            float wallX;
-            if (side == 0) wallX = playerY + perpWallDist * rayDirY;
-            else           wallX = playerX + perpWallDist * rayDirX;
-            wallX -= floorf(wallX);
-            
-            int texX = (int)(wallX * (float)TEX_SIZE);
-            if(side == 0 && rayDirX > 0) texX = TEX_SIZE - texX - 1;
-            if(side == 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
-            
-            for (int y = drawStart; y < drawEnd; y++) {
-                int d = y - drawStart;
-                int texY = (d * TEX_SIZE) / lineHeight;
-                unsigned int color = texture[texY][texX];
-                int intensity = (int)(255 / (perpWallDist * 0.8f));
-                if (intensity > 255) intensity = 255;
-                if (intensity < 0) intensity = 0;
-                unsigned int r = (color >> 16) & 0xFF;
-                unsigned int g = (color >> 8) & 0xFF;
-                unsigned int b = color & 0xFF;
-                color = 0xFF000000 | ((r * intensity / 255) << 16) | ((g * intensity / 255) << 8) | (b * intensity / 255);
-                frameBuffer[y * BUF_WIDTH + x] = color;
-            }
-        }
-
-        if (enemyAlive) {
-            float spriteX = enemyX - playerX;
-            float spriteY = enemyY - playerY;
-            float invDet = 1.0f / (cosf(playerAngle) * sinf(playerAngle + 1.5708f) - sinf(playerAngle) * cosf(playerAngle + 1.5708f));
-            float transformX = invDet * (sinf(playerAngle) * spriteY - cosf(playerAngle) * spriteX);
-            float transformY = invDet * (-cosf(playerAngle) * spriteY - sinf(playerAngle) * spriteX);
-
-            if (transformY > 0) {
-                int spriteScreenX = (int)((SCREEN_W / 2) * (1 + transformX / transformY));
-                int spriteHeight = abs((int)(SCREEN_H / transformY));
-                int drawStartY = -spriteHeight / 2 + SCREEN_H / 2;
-                int drawEndY = spriteHeight / 2 + SCREEN_H / 2;
-                int spriteWidth = abs((int)(SCREEN_H / transformY));
-                int drawStartX = -spriteWidth / 2 + spriteScreenX;
-                int drawEndX = spriteWidth / 2 + spriteScreenX;
-
-                for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
-                    if (stripe < 0 || stripe >= SCREEN_W) continue;
-                    if (transformY < zBuffer[stripe]) {
-                        int texX = (int)((stripe - (-spriteWidth / 2 + spriteScreenX)) * TEX_SIZE / spriteWidth);
-                        if(texX < 0 || texX >= TEX_SIZE) continue;
-                        for (int y = drawStartY; y < drawEndY; y++) {
-                            if (y < 0 || y >= SCREEN_H) continue;
-                            int d = y - drawStartY;
-                            int texY = (d * TEX_SIZE) / spriteHeight;
-                            if(texY < 0 || texY >= TEX_SIZE) continue;
-                            int pixel = enemySprite[texY][texX];
-                            if (pixel != 0) {
-                                unsigned int color = 0xFFFFFFFF;
-                                if (pixel == 1) color = 0xFF222222;
-                                if (pixel == 2) color = 0xFF4444AA;
-                                if (pixel == 3) color = 0xFFF5CBA7;
-                                int intensity = (int)(255 / (transformY * 0.8f));
-                                if (intensity > 255) intensity = 255;
-                                if (intensity < 0) intensity = 0;
-                                unsigned int r = (color >> 16) & 0xFF;
-                                unsigned int g = (color >> 8) & 0xFF;
-                                unsigned int b = color & 0xFF;
-                                color = 0xFF000000 | ((r * intensity / 255) << 16) | ((g * intensity / 255) << 8) | (b * intensity / 255);
-                                frameBuffer[y * BUF_WIDTH + stripe] = color;
+        // Шипы (Треугольники)
+        for (int i = 0; i < MAX_SPIKES; i++) {
+            if (spikes[i].active) {
+                // Рисуем треугольник по пикселям
+                for (int y = 0; y < spikes[i].h; y++) {
+                    for (int x = 0; x < spikes[i].w; x++) {
+                        if (x <= y && x >= spikes[i].w - y - 1) { // Логика треугольника
+                            int px = spikes[i].x + x;
+                            int py = spikes[i].y + y;
+                            if (px >= 0 && px < SCREEN_W && py >= 0 && py < SCREEN_H) {
+                                frameBuffer[py * BUF_WIDTH + px] = 0xFFCCCCCC;
                             }
                         }
                     }
                 }
             }
         }
+
+        // Счет (рисуем белые пиксели для цифр - упрощенно, просто полоски)
+        // (Для реального счета нужен шрифт, но пока просто рисуем счетчик прогресса)
+        drawRect(10, 10, score, 10, 0xFFFFFFFF);
 
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
