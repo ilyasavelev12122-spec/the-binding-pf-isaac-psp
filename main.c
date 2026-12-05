@@ -26,7 +26,6 @@ int checkWallCollision(float x, float y) {
 }
 
 int main() {
-    // Инициализация графики OSLIB
     oslInit(0);
     oslInitGfx(OSL_PF_8888, 1);
     oslInitConsole();
@@ -35,18 +34,17 @@ int main() {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     
     SceCtrlData pad;
-    OSL_COLOR colWhite = {255, 255, 255, 255};
-    OSL_COLOR colRed = {255, 0, 0, 255};
-    OSL_COLOR colYellow = {255, 255, 0, 255};
-    OSL_COLOR colBlue = {0, 0, 255, 255};
+    OSL_COLOR colWhite = {255, 255, 255};
+    OSL_COLOR colRed = {255, 0, 0};
+    OSL_COLOR colYellow = {255, 255, 0};
+    OSL_COLOR colBlue = {0, 0, 255};
 
     while (1) {
-        oslStartDrawing(); // Начало кадра
-        oslClearScreen(RGB(0, 0, 0)); // Черный фон
+        oslStartDrawing();
+        oslClearScreen(RGB(0, 0, 0));
         
         sceCtrlReadBufferPositive(&pad, 1);
         
-        // 1. Управление
         float moveX = 0, moveY = 0;
         if (pad.Buttons & PSP_CTRL_LEFT) moveX = -3.0f;
         if (pad.Buttons & PSP_CTRL_RIGHT) moveX = 3.0f;
@@ -59,7 +57,6 @@ int main() {
         if (pad.Buttons & PSP_CTRL_SQUARE) player.angle -= 0.1f;
         if (pad.Buttons & PSP_CTRL_CIRCLE) player.angle += 0.1f;
 
-        // Стрельба
         if ((pad.Buttons & PSP_CTRL_CROSS) && player.lastShot <= 0 && bulletCount < 30) {
             bullets[bulletCount].x = player.x;
             bullets[bulletCount].y = player.y;
@@ -72,7 +69,6 @@ int main() {
         }
         if (player.lastShot > 0) player.lastShot--;
 
-        // 2. Логика пуль
         for (int i = 0; i < bulletCount; i++) {
             bullets[i].x += bullets[i].dx;
             bullets[i].y += bullets[i].dy;
@@ -100,7 +96,6 @@ int main() {
             }
         }
 
-        // 3. Враги
         for (int e = 0; e < 2; e++) {
             if (enemies[e].hp > 0) {
                 enemies[e].lastShot++;
@@ -118,34 +113,26 @@ int main() {
             }
         }
 
-        // 4. Отрисовка графики (квадраты)
-        // Стены (синяя рамка)
-        oslDrawFillRect(0, 0, SCREEN_W, 10, colBlue); // Верх
-        oslDrawFillRect(0, SCREEN_H - 10, SCREEN_W, 10, colBlue); // Низ
-        oslDrawFillRect(0, 0, 10, SCREEN_H, colBlue); // Лево
-        oslDrawFillRect(SCREEN_W - 10, 0, 10, SCREEN_H, colBlue); // Право
+        oslDrawFillRect(0, 0, SCREEN_W, 10, colBlue);
+        oslDrawFillRect(0, SCREEN_H - 10, SCREEN_W, 10, colBlue);
+        oslDrawFillRect(0, 0, 10, SCREEN_H, colBlue);
+        oslDrawFillRect(SCREEN_W - 10, 0, 10, SCREEN_H, colBlue);
 
-        // Игрок (Белый квадрат)
         oslDrawFillRect(player.x - 5, player.y - 5, 10, 10, colWhite);
         
-        // Враги (Красные квадраты)
         for (int e = 0; e < 2; e++) {
             if (enemies[e].hp > 0) {
                 oslDrawFillRect(enemies[e].x - 5, enemies[e].y - 5, 10, 10, colRed);
             }
         }
 
-        // Пули (Желтые квадраты)
         for (int i = 0; i < bulletCount; i++) {
             oslDrawFillRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, colYellow);
         }
 
-        // Интерфейс
         oslDrawString(15, 15, "HP: ");
-        // Рисуем полоску здоровья
         oslDrawFillRect(50, 15, player.hp, 10, colRed);
 
-        // Смерть
         if (player.hp <= 0) {
             oslClearScreen(RGB(0,0,0));
             oslDrawString(180, 130, "GAME OVER");
@@ -157,8 +144,8 @@ int main() {
             bulletCount = 0;
         }
 
-        oslEndDrawing(); // Конец кадра
-        oslSyncFrame(); // Синхронизация с 60 FPS
+        oslEndDrawing();
+        oslSyncFrame();
     }
     return 0;
 }
