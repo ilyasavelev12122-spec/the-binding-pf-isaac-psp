@@ -19,7 +19,7 @@ Player player = { 100.0f, 200.0f, 0.0f, 1 };
 
 // 0 - шип, 1 - блок, 2 - платформа
 typedef struct { float x, y; float w, h; int type; int active; } Obstacle;
-#define MAX_OBSTACLES 40
+#define MAX_OBSTACLES 50
 Obstacle obstacles[MAX_OBSTACLES];
 int obstacleCount = 0;
 
@@ -31,6 +31,7 @@ int stars = 0;
 int currentChunk = 0;
 int totalChunks = 10; 
 
+// Быстрая отрисовка прямоугольника
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     if (x >= SCREEN_W || y >= SCREEN_H || x + w <= 0 || y + h <= 0) return;
     if (x < 0) { w += x; x = 0; }
@@ -45,7 +46,7 @@ void drawRect(int x, int y, int w, int h, unsigned int color) {
     }
 }
 
-// Рисуем треугольник (для шипов)
+// Отрисовка треугольника (для шипов)
 void drawTriangle(float x, float y, int size, unsigned int color) {
     for (int i = 0; i < size; i++) {
         for (int j = 0; j <= i; j++) {
@@ -74,31 +75,29 @@ void addObstacle(float x, float y, float w, float h, int type) {
     }
 }
 
-// ФИКСИРОВАННЫЙ генератор чанков (без рандома)
+// Фиксированная генерация чанков
 void generateChunk(int chunkIndex) {
     obstacleCount = 0;
-    float startX = SCREEN_W + 100.0f; 
+    // Запас 200 пикселей, чтобы объекты появлялись далеко за экраном
+    float startX = SCREEN_W + 200.0f; 
 
-    // Уровень построен так, чтобы его можно было пройти в ритме
     if (chunkIndex % 3 == 0) {
-        // Чанк с одиночными шипами
+        // Чанк 1: Одиночные шипы
         addObstacle(startX, 220, 20, 20, 1);
         addObstacle(startX + 150, 220, 20, 20, 1);
         addObstacle(startX + 300, 220, 20, 20, 1);
         addObstacle(startX + 450, 220, 20, 20, 1);
     } 
     else if (chunkIndex % 3 == 1) {
-        // Чанк с блоками и шипами
+        // Чанк 2: Блоки и шипы
         addObstacle(startX, 200, 40, 40, 2);
         addObstacle(startX + 40, 220, 20, 20, 1);
-        
         addObstacle(startX + 250, 200, 40, 40, 2);
-        addObstacle(startX + 250, 160, 40, 40, 2); // Двойной блок
-        
+        addObstacle(startX + 250, 160, 40, 40, 2); 
         addObstacle(startX + 450, 220, 20, 20, 1);
     } 
     else {
-        // Чанк с платформами
+        // Чанк 3: Платформы
         addObstacle(startX, 150, 80, 20, 3);
         addObstacle(startX + 250, 150, 80, 20, 3);
         addObstacle(startX + 500, 150, 80, 20, 3);
@@ -108,7 +107,6 @@ void generateChunk(int chunkIndex) {
 int main() {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-    // srand(time(NULL)); // УБРАНО! Теперь генерация всегда одинаковая
     
     generateChunk(0);
 
@@ -118,18 +116,19 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF1A0033;
+        // ФОН: Темно-синий (для контраста)
+        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF0A0A2A;
 
         if (!gameOver && !win) {
-            // ФИЗИКА: Прыжок чуть слабее, гравитация чуть сильнее для четкости
+            // ФИЗИКА
             if ((pad.Buttons & PSP_CTRL_CROSS) && player.isGrounded && jumpReleased) {
-                player.vy = -8.5f; 
+                player.vy = -9.0f; 
                 player.isGrounded = 0; 
                 jumpReleased = 0;
             }
             if (!(pad.Buttons & PSP_CTRL_CROSS)) jumpReleased = 1;
 
-            player.vy += 0.7f; // Чуть быстрее падаем
+            player.vy += 0.7f; 
             player.y += player.vy;
 
             // Земля
@@ -138,25 +137,20 @@ int main() {
                 player.y = 220.0f; player.vy = 0.0f; player.isGrounded = 1;
             }
 
-            // Коллизии
+            // КОЛЛИЗИИ
             for (int i = 0; i < obstacleCount; i++) {
                 if (obstacles[i].active) {
-                    // Блоки и платформы (можно стоять)
                     if (obstacles[i].type == 2 || obstacles[i].type == 3) {
                         if (checkCollision(player.x + 2, player.y + 2, 24, 24, obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h)) {
-                            // Если падаем на блок
                             if (player.vy >= 0 && (player.y + 24) <= (obstacles[i].y + 20)) {
                                 player.y = obstacles[i].y - 28;
                                 player.vy = 0.0f;
                                 player.isGrounded = 1;
                             } else {
-                                gameOver = 1; // Удар боком
+                                gameOver = 1;
                             }
                         }
-                    } 
-                    // Шипы (смерть)
-                    else if (obstacles[i].type == 1) {
-                        // У шипов уменьшен хитбокс, чтобы было честнее
+                    } else if (obstacles[i].type == 1) {
                         if (checkCollision(player.x + 6, player.y + 6, 16, 20, obstacles[i].x + 4, obstacles[i].y + 4, obstacles[i].w - 8, obstacles[i].h - 4)) {
                             gameOver = 1;
                         }
@@ -164,12 +158,12 @@ int main() {
                 }
             }
 
-            // Движение
+            // ДВИЖЕНИЕ
             for (int i = 0; i < obstacleCount; i++) {
                 obstacles[i].x -= gameSpeed;
             }
             
-            // Проверка прохождения чанка
+            // СМЕНА ЧАНКА
             int allPassed = 1;
             for (int i = 0; i < obstacleCount; i++) {
                 if (obstacles[i].active && obstacles[i].x > -50) {
@@ -194,7 +188,7 @@ int main() {
             if (pad.Buttons & PSP_CTRL_START) {
                 gameOver = 0; score = 0; player.y = 200.0f; player.vy = 0.0f; player.isGrounded = 1;
                 currentChunk = 0; gameSpeed = 6.0f;
-                generateChunk(0); // При рестарте загружаем ПЕРВЫЙ чанк
+                generateChunk(0);
             }
         } else if (win) {
             drawRect(0, 0, SCREEN_W, SCREEN_H, 0x8800FF00);
@@ -202,15 +196,15 @@ int main() {
             if (pad.Buttons & PSP_CTRL_START) {
                 win = 0; score = 0; player.y = 200.0f; player.vy = 0.0f; player.isGrounded = 1;
                 currentChunk = 0; gameSpeed = 6.0f;
-                generateChunk(0); // При рестарте загружаем ПЕРВЫЙ чанк
+                generateChunk(0);
             }
         }
 
-        // Земля
+        // ЗЕМЛЯ
         drawRect(0, 240, SCREEN_W, 32, 0xFF0000AA);
         drawRect(0, 240, SCREEN_W, 2, 0xFF00FFFF);
 
-        // Кубик
+        // ИГРОК
         int px = (int)player.x;
         int py = (int)player.y;
         
@@ -225,31 +219,38 @@ int main() {
         drawRect(px + 17, py + 13, 2, 2, 0xFFFFFFFF);
         drawRect(px + 21, py + 13, 2, 2, 0xFFFFFFFF);
 
-        // Отрисовка препятствий с новыми текстурами
+        // ПРЕПЯТСТВИЯ
         for (int i = 0; i < obstacleCount; i++) {
             if (obstacles[i].active) {
                 if (obstacles[i].type == 1) { 
-                    // ШИП: Треугольник с красным контуром (опасность)
-                    drawTriangle(obstacles[i].x, obstacles[i].y, 20, 0xFFFF0000); // Красный
-                    drawTriangle(obstacles[i].x + 2, obstacles[i].y + 2, 16, 0xFF000000); // Черный внутри
+                    // Шип (Красный треугольник с белой обводкой)
+                    drawTriangle(obstacles[i].x - 2, obstacles[i].y - 2, 24, 0xFFFFFFFF);
+                    drawTriangle(obstacles[i].x, obstacles[i].y, 20, 0xFFFF0000);
                 } 
                 else if (obstacles[i].type == 2) { 
-                    // БЛОК: Квадрат с синим неоном
+                    // Блок (Синий с белой обводкой)
+                    drawRect(obstacles[i].x - 2, obstacles[i].y - 2, obstacles[i].w + 4, obstacles[i].h + 4, 0xFFFFFFFF);
                     drawRect(obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h, 0xFF000000);
-                    drawRect(obstacles[i].x + 2, obstacles[i].y + 2, obstacles[i].w - 4, obstacles[i].h - 4, 0xFF0088FF); // Синий
+                    drawRect(obstacles[i].x + 2, obstacles[i].y + 2, obstacles[i].w - 4, obstacles[i].h - 4, 0xFF0088FF);
                 } 
                 else if (obstacles[i].type == 3) { 
-                    // ПЛАТФОРМА: Длинный прямоугольник
+                    // Платформа (Синяя с белой обводкой)
+                    drawRect(obstacles[i].x - 2, obstacles[i].y - 2, obstacles[i].w + 4, obstacles[i].h + 4, 0xFFFFFFFF);
                     drawRect(obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h, 0xFF000000);
-                    drawRect(obstacles[i].x, obstacles[i].y + 2, obstacles[i].w, obstacles[i].h - 4, 0xFF0088FF);
+                    drawRect(obstacles[i].x + 2, obstacles[i].y + 2, obstacles[i].w - 4, obstacles[i].h - 4, 0xFF0088FF);
                 }
             }
         }
 
-        // Интерфейс
-        drawRect(10, 10, score / 5, 5, 0xFF00FF00);
+        // ИНТЕРФЕЙС
+        // Прогресс-бар на самом верху (длинная полоска)
+        drawRect(0, 0, SCREEN_W, 6, 0xFF333333); // Фон бара
+        float progress = (float)currentChunk / totalChunks;
+        drawRect(0, 0, (int)(SCREEN_W * progress), 6, 0xFF00FF00); // Заполнение
+
+        // Звезды (в правом верхнем углу, чуть ниже бара)
         for (int i = 0; i < stars; i++) {
-            drawRect(SCREEN_W - 20 - (i * 15), 10, 10, 10, 0xFFFFFF00);
+            drawRect(SCREEN_W - 20 - (i * 15), 15, 10, 10, 0xFFFFFF00);
         }
 
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
