@@ -15,20 +15,24 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
 typedef struct { float x, y; int hp; int lastShot; } Player;
-typedef struct { float x, y; int hp; int lastHit; int isDead; int type; } Enemy; // type: 0 - муха, 1 - паук
+typedef struct { float x, y; int hp; int lastHit; int isDead; int type; } Enemy;
 typedef struct { float x, y, dx, dy; int life; } Bullet;
 
 Player player = { 240, 136, 6, 0 }; 
 Enemy enemies[5]; 
 int enemyCount = 0; 
-
 Bullet bullets[30];
 int bulletCount = 0;
 
 // 0 - пусто, 1 - стена, 2 - обычная дверь, 3 - камень, 4 - костер, 5 - желтая дверь
 int room[31][59];
 int currentRoom = 0;
-int isTreasureRoom = 0; // Флаг для сокровищницы
+int maxRooms = 0; // Всего комнат (от 7 до 15)
+int isTreasureRoom = 0;
+
+// Направления дверей (0 - право, 1 - лево, 2 - верх, 3 - низ)
+int exitDoorDir = 0;
+int enterDoorDir = 0; // Откуда мы пришли
 
 void generateRoom() {
     for (int y = 0; y < 31; y++) {
@@ -38,64 +42,76 @@ void generateRoom() {
         }
     }
     
-    // Выход (справа)
-    room[15][58] = 2;
-    room[16][58] = 2;
+    // Сбрасываем старые двери
+    exitDoorDir = rand() % 4;
     
-    // Вход (слева) - если это не первая комната
+    // Ставим двери (вход и выход)
     if (currentRoom > 0) {
-        room[15][0] = 2;
-        room[16][0] = 2;
+        // Входная дверь (откуда пришли)
+        if (enterDoorDir == 0) { room[15][0] = 2; room[16][0] = 2; } // Слева
+        if (enterDoorDir == 1) { room[15][58] = 2; room[16][58] = 2; } // Справа
+        if (enterDoorDir == 2) { room[0][29] = 2; room[0][30] = 2; } // Сверху
+        if (enterDoorDir == 3) { room[30][29] = 2; room[30][30] = 2; } // Снизу
     }
 
-    // Генерация контента
+    // Выходная дверь
+    if (currentRoom < maxRooms - 1) {
+        if (exitDoorDir == 0) { room[15][58] = 2; room[16][58] = 2; } // Справа
+        if (exitDoorDir == 1) { room[15][0] = 2; room[16][0] = 2; } // Слева
+        if (exitDoorDir == 2) { room[0][29] = 2; room[0][30] = 2; } // Сверху
+        if (exitDoorDir == 3) { room[30][29] = 2; room[30][30] = 2; } // Снизу
+    }
+
+    // Контент
     if (currentRoom == 0) {
-        // Стартовая комната пустая
         isTreasureRoom = 0;
-    } else if (currentRoom > 0 && currentRoom % 3 == 0) {
-        // Каждая 3-я комната - сокровищница
+    } else if (currentRoom % 3 == 0) {
         isTreasureRoom = 1;
-        // Желтая дверь (выход)
-        room[15][58] = 5;
-        room[16][58] = 5;
-        // Один камень по центру
+        // Желтая дверь на месте выхода
+        if (exitDoorDir == 0) { room[15][58] = 5; room[16][58] = 5; }
+        if (exitDoorDir == 1) { room[15][0] = 5; room[16][0] = 5; }
+        if (exitDoorDir == 2) { room[0][29] = 5; room[0][30] = 5; }
+        if (exitDoorDir == 3) { room[30][29] = 5; room[30][30] = 5; }
+        
+        // Камень по центру
         room[15][29] = 3;
     } else {
-        // Обычная комната с врагами
         isTreasureRoom = 0;
-        // Случайно расставляем камни и костры
-        int numRocks = rand() % 3 + 1; // 1-3 камня
-        int numFires = rand() % 2;     // 0-1 костер
-        
+        int numRocks = rand() % 3 + 1;
         for (int i = 0; i < numRocks; i++) {
             int rx = rand() % 50 + 5;
             int ry = rand() % 25 + 3;
-            room[ry][rx] = 3;
-        }
-        for (int i = 0; i < numFires; i++) {
-            int fx = rand() % 50 + 5;
-            int fy = rand() % 25 + 3;
-            room[fy][fx] = 4;
+            if (room[ry][rx] == 0) room[ry][rx] = 3;
         }
     }
-    
-    player.x = 60;
-    player.y = 136;
 }
 
 void spawnEnemies() {
     enemyCount = 0;
     if (isTreasureRoom || currentRoom == 0) return;
 
-    enemyCount = rand() % 3 + 1; // 1-3 врага
+    enemyCount = rand() % 3 + 1;
     for (int i = 0; i < enemyCount; i++) {
         enemies[i].x = rand() % 300 + 100;
         enemies[i].y = rand() % 150 + 50;
         enemies[i].hp = 1;
         enemies[i].lastHit = 0;
         enemies[i].isDead = 0;
-        enemies[i].type = rand() % 2; // 0 - муха, 1 - паук (быстрее)
+        enemies[i].type = rand() % 2;
     }
+}
+
+// Функция для установки позиции игрока при входе в комнату
+void setPlayerPosition() {
+    if (currentRoom == 0) {
+        player.x = 60; player.y = 136;
+        return;
+    }
+    // Появляемся у входной двери
+    if (enterDoorDir == 0) { player.x = 30; player.y = 136; } // Слева
+    if (enterDoorDir == 1) { player.x = 450; player.y = 136; } // Справа
+    if (enterDoorDir == 2) { player.x = 240; player.y = 30; } // Сверху
+    if (enterDoorDir == 3) { player.x = 240; player.y = 240; } // Снизу
 }
 
 void drawRect(int x, int y, int w, int h, unsigned int color) {
@@ -138,11 +154,10 @@ void drawFly(int cx, int cy) {
 }
 
 void drawSpider(int cx, int cy) {
-    // Паук (черный с лапками)
     drawCircle(cx, cy, 5, 0xFF222222);
-    drawRect(cx - 8, cy - 2, 16, 2, 0xFF222222); // Лапки
+    drawRect(cx - 8, cy - 2, 16, 2, 0xFF222222);
     drawRect(cx - 2, cy - 8, 2, 16, 0xFF222222);
-    drawRect(cx - 3, cy - 3, 2, 2, 0xFFFF0000); // Глаза
+    drawRect(cx - 3, cy - 3, 2, 2, 0xFFFF0000);
     drawRect(cx + 1, cy - 3, 2, 2, 0xFFFF0000);
 }
 
@@ -150,7 +165,7 @@ int checkCollision(float x, float y) {
     int cx = (int)(x / 8);
     int cy = (int)(y / 8);
     if (cx < 0 || cx >= 59 || cy < 0 || cy >= 31) return 1;
-    if (room[cy][cx] == 1 || room[cy][cx] == 3) return 1; // Стены и камни
+    if (room[cy][cx] == 1 || room[cy][cx] == 3) return 1;
     return 0;
 }
 
@@ -159,8 +174,10 @@ int main() {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     srand(time(NULL));
     
+    maxRooms = rand() % 9 + 7; // Случайно от 7 до 15
     generateRoom();
     spawnEnemies();
+    setPlayerPosition();
     
     SceCtrlData pad;
 
@@ -179,20 +196,36 @@ int main() {
         if (!checkCollision(player.x + moveX, player.y)) player.x += moveX;
         if (!checkCollision(player.x, player.y + moveY)) player.y += moveY;
 
-        // Переход через дверь
+        // 2. Переход через дверь
         if (enemyCount == 0 || isTreasureRoom) {
             int cx = (int)(player.x / 8);
             int cy = (int)(player.y / 8);
-            if (cx >= 57 && (pad.Lx > 192 || (pad.Buttons & PSP_CTRL_CIRCLE))) {
+            int wantExit = 0;
+            
+            // Проверяем, у какой двери мы стоим и куда жмем
+            if (exitDoorDir == 0 && cx >= 57 && pad.Lx > 192) wantExit = 1;
+            if (exitDoorDir == 1 && cx <= 1 && pad.Lx < 64) wantExit = 1;
+            if (exitDoorDir == 2 && cy <= 1 && pad.Ly < 64) wantExit = 1;
+            if (exitDoorDir == 3 && cy >= 29 && pad.Ly > 192) wantExit = 1;
+
+            if (wantExit) {
                 currentRoom++;
+                if (currentRoom >= maxRooms) {
+                    // Победа! (Перезапуск для простоты)
+                    currentRoom = 0;
+                    maxRooms = rand() % 9 + 7;
+                }
+                
+                // Вход в новую комнату осуществляется с противоположной стороны от выхода
+                enterDoorDir = (exitDoorDir + 2) % 4; 
+                
                 generateRoom(); 
                 spawnEnemies(); 
-                player.x = 30; 
-                player.y = 136;
+                setPlayerPosition();
             }
         }
 
-        // 2. Стрельба
+        // 3. Стрельба
         float shotDx = 0, shotDy = 0;
         int wantShoot = 0;
         if (pad.Buttons & PSP_CTRL_TRIANGLE) { shotDy = -7.0f; wantShoot = 1; }
@@ -211,7 +244,7 @@ int main() {
         }
         if (player.lastShot > 0) player.lastShot--;
 
-        // 3. Пули
+        // 4. Пули
         for (int i = 0; i < bulletCount; i++) {
             bullets[i].x += bullets[i].dx;
             bullets[i].y += bullets[i].dy;
@@ -232,7 +265,7 @@ int main() {
             }
         }
 
-        // 4. Враги
+        // 5. Враги
         int aliveEnemies = 0;
         for (int e = 0; e < enemyCount; e++) {
             if (enemies[e].hp > 0) {
@@ -240,7 +273,7 @@ int main() {
                 float dx = player.x - enemies[e].x;
                 float dy = player.y - enemies[e].y;
                 float dist = sqrtf(dx*dx + dy*dy);
-                float speed = (enemies[e].type == 1) ? 2.5f : 1.5f; // Паук быстрее мухи
+                float speed = (enemies[e].type == 1) ? 2.5f : 1.5f;
 
                 if (dist > 0 && dist < 250) {
                     float angle = atan2f(dy, dx);
@@ -258,8 +291,15 @@ int main() {
         }
         enemyCount = aliveEnemies; 
 
-        // 5. Отрисовка
-        // Кровь (Красная)
+        // 6. Отрисовка
+        // Пол (Плитка)
+        for (int y = 1; y < 30; y++) {
+            for (int x = 1; x < 58; x++) {
+                if ((x + y) % 2 == 0) drawRect(x * 8, y * 8, 8, 8, 0xFF20202E);
+            }
+        }
+
+        // Кровь
         for (int e = 0; e < enemyCount; e++) {
             if (enemies[e].isDead) {
                 drawCircle((int)enemies[e].x, (int)enemies[e].y, 8, 0xFF880000); 
@@ -271,14 +311,18 @@ int main() {
             for (int x = 0; x < 59; x++) {
                 if (room[y][x] == 1) {
                     drawRect(x * 8, y * 8, 8, 8, 0xFF444444); 
+                    drawRect(x * 8, y * 8, 8, 1, 0xFF666666); // Обводка сверху
                 } else if (room[y][x] == 2) {
                     unsigned int doorColor = (enemyCount == 0) ? 0xFF222222 : 0xFF000000; 
                     drawRect(x * 8, y * 8, 8, 8, doorColor);
+                    // Ручка двери
+                    drawRect(x * 8 + (x < 59/2 ? 6 : 1), y * 8 + 3, 1, 2, 0xFFFFD700);
                 } else if (room[y][x] == 5) {
-                    // Желтая дверь (Сокровищница)
                     drawRect(x * 8, y * 8, 8, 8, 0xFFFFD700); 
+                    drawRect(x * 8 + (x < 59/2 ? 6 : 1), y * 8 + 3, 1, 2, 0xFF000000);
                 } else if (room[y][x] == 3) {
                     drawCircle(x * 8 + 4, y * 8 + 4, 6, 0xFF666666);
+                    drawRect(x * 8 + 2, y * 8 + 2, 2, 2, 0xFF888888); // Блик на камне
                 } else if (room[y][x] == 4) {
                     drawCircle(x * 8 + 4, y * 8 + 4, 6, 0xFFFF8800);
                     drawCircle(x * 8 + 4, y * 8 + 4, 3, 0xFFFFFF00);
@@ -299,7 +343,7 @@ int main() {
             drawCircle((int)bullets[i].x, (int)bullets[i].y, 3, 0xFF00FFFF);
         }
 
-        // Интерфейс
+        // Интерфейс (Сердечки)
         int heartX = 10;
         for (int i = 0; i < 3; i++) {
             drawRect(heartX, 10, 8, 8, 0xFFFF0000);
@@ -323,10 +367,12 @@ int main() {
         if (player.hp <= 0) {
             drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000);
             if (pad.Buttons & PSP_CTRL_START) {
-                player.hp = 6; player.x = 60; player.y = 136;
+                player.hp = 6; 
                 currentRoom = 0;
+                maxRooms = rand() % 9 + 7; // Новый забег
                 generateRoom();
                 spawnEnemies();
+                setPlayerPosition();
                 bulletCount = 0;
             }
         }
