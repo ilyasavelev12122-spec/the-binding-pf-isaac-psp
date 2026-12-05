@@ -18,6 +18,12 @@ typedef struct { float x, y, angle; int hp; int lastShot; } Player;
 typedef struct { float x, y; int hp; int lastShot; } Enemy;
 typedef struct { float x, y, dx, dy; int life, enemy; } Bullet;
 
+// Структура для рисования (Vertex)
+typedef struct {
+    short x, y;
+    unsigned int color;
+} Vertex;
+
 Player player = { 240, 136, 0, 100, 0 };
 Enemy enemies[2] = { {100, 100, 1, 0}, {380, 200, 1, 0} };
 Bullet bullets[30];
@@ -28,11 +34,17 @@ int checkWallCollision(float x, float y) {
     return 0;
 }
 
-// Функция для рисования цветного квадрата
+// Исправленная функция рисования
 void drawRect(float x, float y, float w, float h, unsigned int color) {
-    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, &((struct { short x, y; unsigned int color; }[]){ 
-        {x, y, color}, {x + w, y + h, color} 
-    })[0]);
+    Vertex* vertices = (Vertex*)sceGuGetMemory(2 * sizeof(Vertex));
+    vertices[0].x = x;
+    vertices[0].y = y;
+    vertices[0].color = color;
+    vertices[1].x = x + w;
+    vertices[1].y = y + h;
+    vertices[1].color = color;
+    
+    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, vertices);
 }
 
 int main() {
@@ -135,34 +147,28 @@ int main() {
         }
 
         // --- ОТРИСОВКА ---
-        // Стены (Синие)
         drawRect(0, 0, SCREEN_W, 10, 0xFF0000FF);
         drawRect(0, SCREEN_H - 10, SCREEN_W, 10, 0xFF0000FF);
         drawRect(0, 0, 10, SCREEN_H, 0xFF0000FF);
         drawRect(SCREEN_W - 10, 0, 10, SCREEN_H, 0xFF0000FF);
 
-        // Игрок (Белый)
         drawRect(player.x - 5, player.y - 5, 10, 10, 0xFFFFFFFF);
         
-        // Враги (Красные)
         for (int e = 0; e < 2; e++) {
             if (enemies[e].hp > 0) {
                 drawRect(enemies[e].x - 5, enemies[e].y - 5, 10, 10, 0xFFFF0000);
             }
         }
 
-        // Пули (Желтые)
         for (int i = 0; i < bulletCount; i++) {
             drawRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, 0xFFFFFF00);
         }
 
-        // Полоска HP
-        drawRect(15, 15, 100, 10, 0xFF0000FF); // Фон
-        drawRect(15, 15, player.hp, 10, 0xFFFF0000); // Здоровье
+        drawRect(15, 15, 100, 10, 0xFF0000FF);
+        drawRect(15, 15, player.hp, 10, 0xFFFF0000);
 
         if (player.hp <= 0) {
-            // Game Over
-            drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000); // Затемнение
+            drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000);
             sceGuFinish();
             sceGuSync(0, 0);
             sceDisplayWaitVblankStart();
