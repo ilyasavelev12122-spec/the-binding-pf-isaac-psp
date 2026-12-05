@@ -14,6 +14,9 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
+#define MAP_W 16
+#define MAP_H 16
+
 int map[MAP_H][MAP_W] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
@@ -46,7 +49,6 @@ float enemyTimer = 0.0f;
 #define TEX_SIZE 16
 unsigned int texture[TEX_SIZE][TEX_SIZE];
 
-// Спрайт врага (Охранник)
 unsigned char enemySprite[16][16] = {
     {0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0},
     {0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0},
@@ -71,11 +73,10 @@ float zBuffer[SCREEN_W];
 void generateTexture() {
     for (int y = 0; y < TEX_SIZE; y++) {
         for (int x = 0; x < TEX_SIZE; x++) {
-            // Кирпичная стена (правильная кладка)
             if (y == 0 || y == 8 || (x == 0 && y < 8) || (x == 8 && y >= 8)) {
-                texture[y][x] = 0xFF333333; // Швы (темные)
+                texture[y][x] = 0xFF333333;
             } else {
-                texture[y][x] = 0xFFAA4444; // Кирпич (красный)
+                texture[y][x] = 0xFFAA4444;
             }
         }
     }
@@ -96,7 +97,6 @@ int main() {
             else frameBuffer[i] = 0xFF222222;
         }
 
-        // 1. Управление
         float moveSpeed = 0.05f;
         float rotSpeed = 0.05f;
 
@@ -115,22 +115,18 @@ int main() {
         if (pad.Buttons & PSP_CTRL_LTRIGGER) playerAngle -= rotSpeed;
         if (pad.Buttons & PSP_CTRL_RTRIGGER) playerAngle += rotSpeed;
 
-        // 2. ИИ Врага (с коллизией)
         if (enemyAlive) {
             enemyTimer += 0.01f;
             if (enemyTimer > 3.0f) { enemyDir *= -1.0f; enemyTimer = 0.0f; }
-            
             float nextEnemyX = enemyX + enemyDir * 0.02f;
-            // Проверка на стену для врага
             if (map[(int)enemyY][(int)nextEnemyX] == 0) {
                 enemyX = nextEnemyX;
             } else {
-                enemyDir *= -1.0f; // Развернуться, если стена
+                enemyDir *= -1.0f;
                 enemyTimer = 0.0f;
             }
         }
 
-        // 3. Raycasting
         for (int x = 0; x < SCREEN_W; x++) {
             float cameraX = 2 * x / (float)SCREEN_W - 1;
             float rayDirX = cosf(playerAngle) - sinf(playerAngle) * cameraX;
@@ -176,12 +172,9 @@ int main() {
             if(side == 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
             
             for (int y = drawStart; y < drawEnd; y++) {
-                // ИСПРАВЛЕНИЕ ТЕКСТУРЫ: расчет texY от начала стены
                 int d = y - drawStart;
                 int texY = (d * TEX_SIZE) / lineHeight;
-                
                 unsigned int color = texture[texY][texX];
-                
                 int intensity = (int)(255 / (perpWallDist * 0.8f));
                 if (intensity > 255) intensity = 255;
                 if (intensity < 0) intensity = 0;
@@ -189,27 +182,22 @@ int main() {
                 unsigned int g = (color >> 8) & 0xFF;
                 unsigned int b = color & 0xFF;
                 color = 0xFF000000 | ((r * intensity / 255) << 16) | ((g * intensity / 255) << 8) | (b * intensity / 255);
-                
                 frameBuffer[y * BUF_WIDTH + x] = color;
             }
         }
 
-        // 4. Враг
         if (enemyAlive) {
             float spriteX = enemyX - playerX;
             float spriteY = enemyY - playerY;
-
             float invDet = 1.0f / (cosf(playerAngle) * sinf(playerAngle + 1.5708f) - sinf(playerAngle) * cosf(playerAngle + 1.5708f));
             float transformX = invDet * (sinf(playerAngle) * spriteY - cosf(playerAngle) * spriteX);
             float transformY = invDet * (-cosf(playerAngle) * spriteY - sinf(playerAngle) * spriteX);
 
             if (transformY > 0) {
                 int spriteScreenX = (int)((SCREEN_W / 2) * (1 + transformX / transformY));
-                
                 int spriteHeight = abs((int)(SCREEN_H / transformY));
                 int drawStartY = -spriteHeight / 2 + SCREEN_H / 2;
                 int drawEndY = spriteHeight / 2 + SCREEN_H / 2;
-
                 int spriteWidth = abs((int)(SCREEN_H / transformY));
                 int drawStartX = -spriteWidth / 2 + spriteScreenX;
                 int drawEndX = spriteWidth / 2 + spriteScreenX;
@@ -219,21 +207,17 @@ int main() {
                     if (transformY < zBuffer[stripe]) {
                         int texX = (int)((stripe - (-spriteWidth / 2 + spriteScreenX)) * TEX_SIZE / spriteWidth);
                         if(texX < 0 || texX >= TEX_SIZE) continue;
-
                         for (int y = drawStartY; y < drawEndY; y++) {
                             if (y < 0 || y >= SCREEN_H) continue;
-                            
                             int d = y - drawStartY;
                             int texY = (d * TEX_SIZE) / spriteHeight;
                             if(texY < 0 || texY >= TEX_SIZE) continue;
-
                             int pixel = enemySprite[texY][texX];
                             if (pixel != 0) {
                                 unsigned int color = 0xFFFFFFFF;
-                                if (pixel == 1) color = 0xFF222222; // Одежда
-                                if (pixel == 2) color = 0xFF4444AA; // Кобальтовый
-                                if (pixel == 3) color = 0xFFF5CBA7; // Кожа
-                                
+                                if (pixel == 1) color = 0xFF222222;
+                                if (pixel == 2) color = 0xFF4444AA;
+                                if (pixel == 3) color = 0xFFF5CBA7;
                                 int intensity = (int)(255 / (transformY * 0.8f));
                                 if (intensity > 255) intensity = 255;
                                 if (intensity < 0) intensity = 0;
@@ -241,7 +225,6 @@ int main() {
                                 unsigned int g = (color >> 8) & 0xFF;
                                 unsigned int b = color & 0xFF;
                                 color = 0xFF000000 | ((r * intensity / 255) << 16) | ((g * intensity / 255) << 8) | (b * intensity / 255);
-
                                 frameBuffer[y * BUF_WIDTH + stripe] = color;
                             }
                         }
