@@ -3,53 +3,62 @@
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <math.h>
+#include <stdlib.h>
+#include <time.h>
 
-PSP_MODULE_INFO("HotlinePSP", 0, 1, 1);
+PSP_MODULE_INFO("IsaacPSP", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define printf pspDebugScreenPrintf
 #define SCREEN_W 480
 #define SCREEN_H 272
 
-typedef struct { float x, y; int hp; int hasGun; int attackCooldown; } Player;
-typedef struct { float x, y; int hp; int state; int attackCooldown; } Enemy;
-typedef struct { float x, y, dx, dy; int life, enemy; } Bullet;
+// Размеры сетки комнаты (в символах)
+#define ROOM_W 59
+#define ROOM_H 31
 
-Player player = { 100, 136, 100, 0, 0 }; // Игрок без оружия
-Enemy enemies[3] = { 
-    {380, 100, 1, 0, 0}, 
-    {380, 200, 1, 0, 0}, 
-    {240, 50, 1, 0, 0} 
-};
+typedef struct { float x, y; int hp; int lastShot; } Player;
+typedef struct { float x, y; int hp; int dir; } Enemy;
+typedef struct { float x, y, dx, dy; int life; } Bullet;
+
+Player player = { 240, 136, 100, 0 };
+Enemy enemies[3] = { {100, 100, 1, 0}, {380, 200, 1, 0}, {240, 50, 1, 0} };
 Bullet bullets[30];
 int bulletCount = 0;
 
-// Функция для рисования круга (псевдографикой)
-void drawCircle(float cx, float cy, int radius, unsigned int color, int isPlayer) {
-    pspDebugScreenSetTextColor(color);
-    int r = radius / 8;
-    for (int y = -r; y <= r; y++) {
-        for (int x = -r; x <= r; x++) {
-            // Условие круга
-            if (x*x + y*y <= r*r) {
-                pspDebugScreenSetXY((int)(cx / 8) + x, (int)(cy / 8) + y);
-                // Чтобы круг не был сплошным, рисуем контур
-                if (x*x + y*y > (r-1)*(r-1)) {
-                    printf("O");
-                } else {
-                    // Внутри круга пусто или точка (для игрока)
-                    if (isPlayer && x == 0 && y == 0) printf("+");
-                    else printf(" ");
-                }
+// Карта комнаты (0 - пусто, 1 - стена, 2 - дверь)
+int room[ROOM_H][ROOM_W];
+
+void generateRoom() {
+    for (int y = 0; y < ROOM_H; y++) {
+        for (int x = 0; x < ROOM_W; x++) {
+            if (x == 0 || x == ROOM_W - 1 || y == 0 || y == ROOM_H - 1) {
+                room[y][x] = 1; // Стены по краям
+            } else {
+                room[y][x] = 0; // Пустота
             }
         }
     }
+    // Делаем дверь внизу и вверху
+    room[ROOM_H - 1][ROOM_W / 2] = 2;
+    room[0][ROOM_W / 2] = 2;
+}
+
+int checkCollision(float x, float y) {
+    int cx = (int)(x / 8);
+    int cy = (int)(y / 8);
+    if (cx < 0 || cx >= ROOM_W || cy < 0 || cy >= ROOM_H) return 1;
+    if (room[cy][cx] == 1) return 1; // Стена
+    return 0;
 }
 
 int main() {
     pspDebugScreenInit();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    srand(time(NULL));
+    
+    generateRoom();
     
     SceCtrlData pad;
 
@@ -57,61 +66,28 @@ int main() {
         sceCtrlReadBufferPositive(&pad, 1);
         pspDebugScreenClear();
         
-        // 1. Движение (Стик или крестовина)
+        // 1. Движение (Стик)
         float moveX = 0, moveY = 0;
-        if (pad.Buttons & PSP_CTRL_LEFT) moveX = -2.5f;
-        if (pad.Buttons & PSP_CTRL_RIGHT) moveX = 2.5f;
-        if (pad.Buttons & PSP_CTRL_UP) moveY = -2.5f;
-        if (pad.Buttons & PSP_CTRL_DOWN) moveY = 2.5f;
+        if (pad.Lx < 64) moveX = -2.5f;
+        if (pad.Lx > 192) moveX = 2.5f;
+        if (pad.Ly < 64) moveY = -2.5f;
+        if (pad.Ly > 192) moveY = 2.5f;
 
-        player.x += moveX;
-        player.y += moveY;
+        if (!checkCollision(player.x + moveX, player.y)) player.x += moveX;
+        if (!checkCollision(player.x, player.y + moveY)) player.y += moveY;
 
-        // Ограничение по экрану
-        if (player.x < 30) player.x = 30;
-        if (player.x > SCREEN_W - 30) player.x = SCREEN_W - 30;
-        if (player.y < 30) player.y = 30;
-        if (player.y > SCREEN_H - 30) player.y = SCREEN_H - 30;
-
-        // 2. Атака и поворот (Треугольник, Квадрат, Круг, Крест)
-        int attackDir = -1; // 0 - вправо, 1 - влево, 2 - вверх, 3 - вниз
-        if (pad.Buttons & PSP_CTRL_TRIANGLE) attackDir = 2; // Вверх
-        if (pad.Buttons & PSP_CTRL_CROSS) attackDir = 3;    // Вниз
-        if (pad.Buttons & PSP_CTRL_CIRCLE) attackDir = 1;   // Влево
-        if (pad.Buttons & PSP_CTRL_SQUARE) attackDir = 0;   // Вправо
-
-        if (attackDir != -1 && player.attackCooldown <= 0) {
-            if (player.hasGun) {
-                // Стрельба
-                float dx = 0, dy = 0;
-                if (attackDir == 0) dx = 8; // Вправо
-                if (attackDir == 1) dx = -8; // Влево
-                if (attackDir == 2) dy = -8; // Вверх
-                if (attackDir == 3) dy = 8;  // Вниз
-
-                bullets[bulletCount].x = player.x;
-                bullets[bulletCount].y = player.y;
-                bullets[bulletCount].dx = dx;
-                bullets[bulletCount].dy = dy;
-                bullets[bulletCount].life = 30;
-                bullets[bulletCount].enemy = 0;
-                bulletCount++;
-                player.attackCooldown = 15;
-            } else {
-                // Удар кулаком (ближний бой)
-                for (int e = 0; e < 3; e++) {
-                    if (enemies[e].hp > 0) {
-                        float dist = sqrtf(pow(player.x - enemies[e].x, 2) + pow(player.y - enemies[e].y, 2));
-                        if (dist < 40) {
-                            enemies[e].hp = 0; // Убит
-                            player.hasGun = 1; // Подобрал оружие
-                        }
-                    }
-                }
-                player.attackCooldown = 20;
-            }
+        // 2. Стрельба (Крестик) - стреляем в сторону движения
+        if ((pad.Buttons & PSP_CTRL_CROSS) && player.lastShot <= 0 && bulletCount < 30) {
+            float angle = atan2f(moveY, moveX);
+            bullets[bulletCount].x = player.x;
+            bullets[bulletCount].y = player.y;
+            bullets[bulletCount].dx = cosf(angle) * 6.0f;
+            bullets[bulletCount].dy = sinf(angle) * 6.0f;
+            bullets[bulletCount].life = 40;
+            bulletCount++;
+            player.lastShot = 15;
         }
-        if (player.attackCooldown > 0) player.attackCooldown--;
+        if (player.lastShot > 0) player.lastShot--;
 
         // 3. Логика пуль
         for (int i = 0; i < bulletCount; i++) {
@@ -119,80 +95,76 @@ int main() {
             bullets[i].y += bullets[i].dy;
             bullets[i].life--;
             
-            if (bullets[i].life <= 0 || bullets[i].x < 0 || bullets[i].x > SCREEN_W || bullets[i].y < 0 || bullets[i].y > SCREEN_H) {
+            if (bullets[i].life <= 0 || checkCollision(bullets[i].x, bullets[i].y)) {
                 for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
                 bulletCount--; i--;
             } else {
-                if (!bullets[i].enemy) {
-                    for(int e = 0; e < 3; e++) {
-                        if (enemies[e].hp > 0 && fabs(bullets[i].x - enemies[e].x) < 15 && fabs(bullets[i].y - enemies[e].y) < 15) {
-                            enemies[e].hp = 0;
-                            for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
-                            bulletCount--; i--; break;
-                        }
-                    }
-                } else {
-                    if (fabs(bullets[i].x - player.x) < 15 && fabs(bullets[i].y - player.y) < 15) {
-                        player.hp -= 100; // Смерть
+                for(int e = 0; e < 3; e++) {
+                    if (enemies[e].hp > 0 && fabs(bullets[i].x - enemies[e].x) < 12 && fabs(bullets[i].y - enemies[e].y) < 12) {
+                        enemies[e].hp = 0;
                         for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
-                        bulletCount--; i--;
+                        bulletCount--; i--; break;
                     }
                 }
             }
         }
 
-        // 4. ИИ Врагов (простой)
+        // 4. ИИ Врагов (простое движение к игроку)
         for (int e = 0; e < 3; e++) {
             if (enemies[e].hp > 0) {
-                float dist = sqrtf(pow(player.x - enemies[e].x, 2) + pow(player.y - enemies[e].y, 2));
-                // Если игрок близко (видит), враг стреляет
-                if (dist < 200) {
-                    enemies[e].attackCooldown++;
-                    if (enemies[e].attackCooldown > 60 && bulletCount < 30) {
-                        float angle = atan2f(player.y - enemies[e].y, player.x - enemies[e].x);
-                        bullets[bulletCount].x = enemies[e].x;
-                        bullets[bulletCount].y = enemies[e].y;
-                        bullets[bulletCount].dx = cosf(angle) * 6.0f;
-                        bullets[bulletCount].dy = sinf(angle) * 6.0f;
-                        bullets[bulletCount].life = 60;
-                        bullets[bulletCount].enemy = 1;
-                        bulletCount++;
-                        enemies[e].attackCooldown = 0;
-                    }
+                float dx = player.x - enemies[e].x;
+                float dy = player.y - enemies[e].y;
+                float dist = sqrtf(dx*dx + dy*dy);
+                
+                if (dist > 0 && dist < 200) {
+                    float angle = atan2f(dy, dx);
+                    float nextX = enemies[e].x + cosf(angle) * 1.0f;
+                    float nextY = enemies[e].y + sinf(angle) * 1.0f;
+                    if (!checkCollision(nextX, enemies[e].y)) enemies[e].x = nextX;
+                    if (!checkCollision(enemies[e].x, nextY)) enemies[e].y = nextY;
                 }
             }
         }
 
         // 5. Отрисовка
-        pspDebugScreenSetXY(0, 0);
         pspDebugScreenSetTextColor(0xFFFFFF);
-        printf("HP: %d | Gun: %s", player.hp, player.hasGun ? "YES" : "NO");
+        pspDebugScreenSetXY(0, 0);
+        printf("HP: %d | Isaac PSP", player.hp);
 
-        // Стены (Рамка)
-        pspDebugScreenSetTextColor(0xFF0000);
-        for (int i = 0; i < SCREEN_W; i += 8) {
-            pspDebugScreenSetXY(i/8, 1); printf("#");
-            pspDebugScreenSetXY(i/8, 33); printf("#");
-        }
-        for (int i = 0; i < SCREEN_H; i += 8) {
-            pspDebugScreenSetXY(0, i/8); printf("#");
-            pspDebugScreenSetXY(59, i/8); printf("#");
-        }
-
-        // Игрок (Круг)
-        drawCircle(player.x, player.y, 16, 0xFFFFFF, 1);
-
-        // Враги (Круги)
-        for (int e = 0; e < 3; e++) {
-            if (enemies[e].hp > 0) {
-                drawCircle(enemies[e].x, enemies[e].y, 16, 0xFF0000, 0);
+        // Отрисовка комнаты
+        for (int y = 0; y < ROOM_H; y++) {
+            for (int x = 0; x < ROOM_W; x++) {
+                pspDebugScreenSetXY(x, y + 2);
+                if (room[y][x] == 1) {
+                    pspDebugScreenSetTextColor(0x888888); // Серые стены
+                    printf("#");
+                } else if (room[y][x] == 2) {
+                    pspDebugScreenSetTextColor(0x00FF00); // Зеленая дверь
+                    printf("D");
+                } else {
+                    printf(" ");
+                }
             }
         }
 
-        // Пули (Точки)
+        // Игрок (Круг)
+        pspDebugScreenSetTextColor(0xFFFFFF);
+        pspDebugScreenSetXY((int)(player.x / 8), (int)(player.y / 8) + 2);
+        printf("O");
+
+        // Враги (Красные)
+        pspDebugScreenSetTextColor(0xFF0000);
+        for (int e = 0; e < 3; e++) {
+            if (enemies[e].hp > 0) {
+                pspDebugScreenSetXY((int)(enemies[e].x / 8), (int)(enemies[e].y / 8) + 2);
+                printf("E");
+            }
+        }
+
+        // Пули (Желтые)
         pspDebugScreenSetTextColor(0xFFFF00);
         for (int i = 0; i < bulletCount; i++) {
-            pspDebugScreenSetXY((int)(bullets[i].x / 8), (int)(bullets[i].y / 8));
+            pspDebugScreenSetXY((int)(bullets[i].x / 8), (int)(bullets[i].y / 8) + 2);
             printf("*");
         }
 
@@ -201,14 +173,15 @@ int main() {
             pspDebugScreenClear();
             pspDebugScreenSetXY(20, 15);
             pspDebugScreenSetTextColor(0xFF0000);
-            printf("YOU DIED! Press START");
+            printf("GAME OVER! Press START");
             sceDisplayWaitVblankStart();
             while (!(pad.Buttons & PSP_CTRL_START)) { sceCtrlReadBufferPositive(&pad, 1); }
             
             // Рестарт
-            player.hp = 100; player.x = 100; player.y = 136; player.hasGun = 0;
+            player.hp = 100; player.x = 240; player.y = 136;
             for(int e = 0; e < 3; e++) { enemies[e].hp = 1; }
             bulletCount = 0;
+            generateRoom();
         }
 
         sceDisplayWaitVblankStart();
