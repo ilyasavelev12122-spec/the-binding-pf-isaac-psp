@@ -1,15 +1,18 @@
 #include <pspkernel.h>
-#include <pspdebug.h>
-#include <pspctrl.h>
 #include <pspdisplay.h>
+#include <pspctrl.h>
+#include <pspgu.h>
 #include <math.h>
 
 PSP_MODULE_INFO("HotlinePSP", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
-#define printf pspDebugScreenPrintf
 #define SCREEN_W 480
 #define SCREEN_H 272
+#define BUF_WIDTH 512
+
+static unsigned int __attribute__((aligned(16))) list[262144];
+unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
 typedef struct { float x, y, angle; int hp; int lastShot; } Player;
 typedef struct { float x, y; int hp; int lastShot; } Enemy;
@@ -25,16 +28,43 @@ int checkWallCollision(float x, float y) {
     return 0;
 }
 
+// Функция для рисования цветного квадрата
+void drawRect(float x, float y, float w, float h, unsigned int color) {
+    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16_16 | GU_TRANSFORM_2D, 2, 0, &((struct { short x, y; unsigned int color; }[]){ 
+        {x, y, color}, {x + w, y + h, color} 
+    })[0]);
+}
+
 int main() {
-    pspDebugScreenInit();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     
+    // Инициализация графики
+    sceGuInit();
+    sceGuStart(GU_DIRECT, list);
+    sceGuDrawBuffer(GU_PSM_8888, (void*)0, BUF_WIDTH);
+    sceGuDispBuffer(SCREEN_W, SCREEN_H, (void*)0x88000, BUF_WIDTH);
+    sceGuDepthBuffer((void*)0x110000, BUF_WIDTH);
+    sceGuOffset(2048 - (SCREEN_W/2), 2048 - (SCREEN_H/2));
+    sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
+    sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+
     SceCtrlData pad;
 
     while (1) {
+        sceGuStart(GU_DIRECT, list);
+        sceGuClearColor(0xFF000000);
+        sceGuClear(GU_COLOR_BUFFER_BIT);
+        
         sceCtrlReadBufferPositive(&pad, 1);
-        pspDebugScreenClear();
         
         float moveX = 0, moveY = 0;
         if (pad.Buttons & PSP_CTRL_LEFT) moveX = -3.0f;
@@ -104,51 +134,51 @@ int main() {
             }
         }
 
-        // Отрисовка (Символы с цветом)
-        pspDebugScreenSetTextColor(0x0000FF); // Синий
-        for (int i = 0; i < SCREEN_W; i += 8) {
-            pspDebugScreenSetXY(i/8, 0); printf("#");
-            pspDebugScreenSetXY(i/8, 33); printf("#");
-        }
-        for (int i = 0; i < SCREEN_H; i += 8) {
-            pspDebugScreenSetXY(0, i/8); printf("#");
-            pspDebugScreenSetXY(59, i/8); printf("#");
-        }
+        // --- ОТРИСОВКА ---
+        // Стены (Синие)
+        drawRect(0, 0, SCREEN_W, 10, 0xFF0000FF);
+        drawRect(0, SCREEN_H - 10, SCREEN_W, 10, 0xFF0000FF);
+        drawRect(0, 0, 10, SCREEN_H, 0xFF0000FF);
+        drawRect(SCREEN_W - 10, 0, 10, SCREEN_H, 0xFF0000FF);
 
-        pspDebugScreenSetTextColor(0xFFFFFF); // Белый
-        pspDebugScreenSetXY((int)(player.x / 8), (int)(player.y / 8));
-        printf("@");
-
-        pspDebugScreenSetTextColor(0xFF0000); // Красный
+        // Игрок (Белый)
+        drawRect(player.x - 5, player.y - 5, 10, 10, 0xFFFFFFFF);
+        
+        // Враги (Красные)
         for (int e = 0; e < 2; e++) {
             if (enemies[e].hp > 0) {
-                pspDebugScreenSetXY((int)(enemies[e].x / 8), (int)(enemies[e].y / 8));
-                printf("E");
+                drawRect(enemies[e].x - 5, enemies[e].y - 5, 10, 10, 0xFFFF0000);
             }
         }
 
-        pspDebugScreenSetTextColor(0xFFFF00); // Желтый
+        // Пули (Желтые)
         for (int i = 0; i < bulletCount; i++) {
-            pspDebugScreenSetXY((int)(bullets[i].x / 8), (int)(bullets[i].y / 8));
-            printf("*");
+            drawRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, 0xFFFFFF00);
         }
 
-        pspDebugScreenSetXY(0, 0);
-        pspDebugScreenSetTextColor(0xFFFFFF);
-        printf("HP: %d | Bullets: %d", player.hp, bulletCount);
+        // Полоска HP
+        drawRect(15, 15, 100, 10, 0xFF0000FF); // Фон
+        drawRect(15, 15, player.hp, 10, 0xFFFF0000); // Здоровье
 
         if (player.hp <= 0) {
-            pspDebugScreenClear();
-            pspDebugScreenSetXY(20, 15);
-            printf("GAME OVER! Press START");
+            // Game Over
+            drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000); // Затемнение
+            sceGuFinish();
+            sceGuSync(0, 0);
             sceDisplayWaitVblankStart();
+            sceGuSwapBuffers();
+            
             while (!(pad.Buttons & PSP_CTRL_START)) { sceCtrlReadBufferPositive(&pad, 1); }
             player.hp = 100; player.x = 240; player.y = 136;
             enemies[0].hp = 1; enemies[1].hp = 1;
             bulletCount = 0;
+            continue;
         }
 
+        sceGuFinish();
+        sceGuSync(0, 0);
         sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
     }
     return 0;
 }
