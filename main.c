@@ -14,9 +14,6 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
-// Карта
-#define MAP_W 16
-#define MAP_H 16
 int map[MAP_H][MAP_W] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
@@ -40,36 +37,33 @@ float playerX = 2.0f;
 float playerY = 2.0f;
 float playerAngle = 0.0f;
 
-// Враг
 float enemyX = 6.5f;
 float enemyY = 6.5f;
 int enemyAlive = 1;
 float enemyDir = 1.0f;
 float enemyTimer = 0.0f;
 
-// --- ТЕКСТУРЫ И СПРАЙТЫ ---
 #define TEX_SIZE 16
 unsigned int texture[TEX_SIZE][TEX_SIZE];
 
-// Спрайт врага (16x16 пикселей)
-// 0 - прозрачный, 1 - черный (контур), 2 - синий (форма), 3 - телесный (лицо)
-unsigned char enemySprite[TEX_SIZE][TEX_SIZE] = {
-    {0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0},
-    {0,0,0,0,1,2,2,2,2,1,0,0,0,0,0,0},
-    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
-    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
-    {0,1,2,2,3,3,3,3,3,3,2,2,1,0,0,0},
-    {0,1,2,3,3,1,3,3,1,3,3,2,1,0,0,0},
-    {0,1,2,3,3,3,3,3,3,3,3,2,1,0,0,0},
-    {0,1,2,2,3,3,1,1,3,3,2,2,1,0,0,0},
-    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
-    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
-    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
-    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
-    {0,0,1,2,2,1,1,1,1,2,2,1,0,0,0,0},
-    {0,0,1,2,2,1,0,0,1,2,2,1,0,0,0,0},
-    {0,0,1,2,2,1,0,0,1,2,2,1,0,0,0,0},
-    {0,0,1,1,1,0,0,0,0,1,1,1,0,0,0,0}
+// Спрайт врага (Охранник)
+unsigned char enemySprite[16][16] = {
+    {0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0},
+    {0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0},
+    {0,0,0,1,1,3,3,3,1,1,0,0,0,0,0,0},
+    {0,0,1,1,3,1,3,1,3,1,1,0,0,0,0,0},
+    {0,0,1,1,3,3,3,3,3,1,1,0,0,0,0,0},
+    {0,0,1,1,1,3,3,3,1,1,1,0,0,0,0,0},
+    {0,0,0,1,1,1,1,1,1,1,0,0,0,0,0,0},
+    {0,0,0,0,1,2,2,2,1,0,0,0,0,0,0,0},
+    {0,0,0,1,2,2,2,2,2,1,0,0,0,0,0,0},
+    {0,0,1,2,2,2,2,2,2,2,1,0,0,0,0,0},
+    {0,0,1,2,2,2,2,2,2,2,1,0,0,0,0,0},
+    {0,0,1,2,2,1,1,1,2,2,1,0,0,0,0,0},
+    {0,0,1,2,2,1,0,1,2,2,1,0,0,0,0,0},
+    {0,0,0,1,1,0,0,0,1,1,0,0,0,0,0,0},
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
 };
 
 float zBuffer[SCREEN_W];
@@ -77,11 +71,11 @@ float zBuffer[SCREEN_W];
 void generateTexture() {
     for (int y = 0; y < TEX_SIZE; y++) {
         for (int x = 0; x < TEX_SIZE; x++) {
-            // Кирпичная стена (Wolfenstein стиль)
-            if (y % 8 < 2 || (x + (y/8)*8) % 16 < 2) {
-                texture[y][x] = 0xFF333333; // Швы
+            // Кирпичная стена (правильная кладка)
+            if (y == 0 || y == 8 || (x == 0 && y < 8) || (x == 8 && y >= 8)) {
+                texture[y][x] = 0xFF333333; // Швы (темные)
             } else {
-                texture[y][x] = 0xFF994444; // Кирпич
+                texture[y][x] = 0xFFAA4444; // Кирпич (красный)
             }
         }
     }
@@ -121,11 +115,19 @@ int main() {
         if (pad.Buttons & PSP_CTRL_LTRIGGER) playerAngle -= rotSpeed;
         if (pad.Buttons & PSP_CTRL_RTRIGGER) playerAngle += rotSpeed;
 
-        // 2. ИИ Врага
+        // 2. ИИ Врага (с коллизией)
         if (enemyAlive) {
             enemyTimer += 0.01f;
             if (enemyTimer > 3.0f) { enemyDir *= -1.0f; enemyTimer = 0.0f; }
-            enemyX += enemyDir * 0.02f;
+            
+            float nextEnemyX = enemyX + enemyDir * 0.02f;
+            // Проверка на стену для врага
+            if (map[(int)enemyY][(int)nextEnemyX] == 0) {
+                enemyX = nextEnemyX;
+            } else {
+                enemyDir *= -1.0f; // Развернуться, если стена
+                enemyTimer = 0.0f;
+            }
         }
 
         // 3. Raycasting
@@ -174,12 +176,13 @@ int main() {
             if(side == 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
             
             for (int y = drawStart; y < drawEnd; y++) {
+                // ИСПРАВЛЕНИЕ ТЕКСТУРЫ: расчет texY от начала стены
                 int d = y - drawStart;
                 int texY = (d * TEX_SIZE) / lineHeight;
                 
                 unsigned int color = texture[texY][texX];
                 
-                int intensity = (int)(255 / (perpWallDist * 1.2f));
+                int intensity = (int)(255 / (perpWallDist * 0.8f));
                 if (intensity > 255) intensity = 255;
                 if (intensity < 0) intensity = 0;
                 unsigned int r = (color >> 16) & 0xFF;
@@ -191,7 +194,7 @@ int main() {
             }
         }
 
-        // 4. Враг (Спрайт)
+        // 4. Враг
         if (enemyAlive) {
             float spriteX = enemyX - playerX;
             float spriteY = enemyY - playerY;
@@ -227,11 +230,11 @@ int main() {
                             int pixel = enemySprite[texY][texX];
                             if (pixel != 0) {
                                 unsigned int color = 0xFFFFFFFF;
-                                if (pixel == 1) color = 0xFF000000; // Контур
-                                if (pixel == 2) color = 0xFF0000AA; // Синий (форма)
-                                if (pixel == 3) color = 0xFFFFCCAA; // Кожа
+                                if (pixel == 1) color = 0xFF222222; // Одежда
+                                if (pixel == 2) color = 0xFF4444AA; // Кобальтовый
+                                if (pixel == 3) color = 0xFFF5CBA7; // Кожа
                                 
-                                int intensity = (int)(255 / (transformY * 0.5f));
+                                int intensity = (int)(255 / (transformY * 0.8f));
                                 if (intensity > 255) intensity = 255;
                                 if (intensity < 0) intensity = 0;
                                 unsigned int r = (color >> 16) & 0xFF;
