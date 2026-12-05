@@ -15,19 +15,19 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
 typedef struct { float x, y; int hp; int lastShot; } Player;
-typedef struct { float x, y; int hp; int lastHit; } Enemy;
+typedef struct { float x, y; int hp; int lastHit; int isDead; } Enemy;
 typedef struct { float x, y, dx, dy; int life; } Bullet;
 
 Player player = { 240, 136, 6, 0 }; 
-Enemy enemies[3]; // Массив врагов
-int enemyCount = 0; // Сколько врагов в комнате сейчас
+Enemy enemies[3]; 
+int enemyCount = 0; 
+int enemiesKilled = 0; // Счетчик убитых мух для крови
 
 Bullet bullets[30];
 int bulletCount = 0;
 
-// 0 - пусто, 1 - стена, 2 - дверь
 int room[31][59];
-int currentRoom = 0; // Номер комнаты
+int currentRoom = 0;
 
 void generateRoom() {
     for (int y = 0; y < 31; y++) {
@@ -36,27 +36,22 @@ void generateRoom() {
             else room[y][x] = 0;
         }
     }
-    
-    // Дверь в правой стене
     room[15][58] = 2;
     room[16][58] = 2;
-    
-    // Ставим игрока слева
     player.x = 60;
     player.y = 136;
 }
 
 void spawnEnemies() {
     enemyCount = 0;
+    enemiesKilled = 0; // Сбрасываем кровь при входе в новую комнату
     if (currentRoom == 0) {
-        // В первой комнате нет врагов (пустая)
         enemyCount = 0;
     } else {
-        // В следующих комнатах спавним мух
         enemyCount = 3;
-        enemies[0].x = 200; enemies[0].y = 100; enemies[0].hp = 1; enemies[0].lastHit = 0;
-        enemies[1].x = 350; enemies[1].y = 200; enemies[1].hp = 1; enemies[1].lastHit = 0;
-        enemies[2].x = 400; enemies[2].y = 80;  enemies[2].hp = 1; enemies[2].lastHit = 0;
+        enemies[0].x = 200; enemies[0].y = 100; enemies[0].hp = 1; enemies[0].lastHit = 0; enemies[0].isDead = 0;
+        enemies[1].x = 350; enemies[1].y = 200; enemies[1].hp = 1; enemies[1].lastHit = 0; enemies[1].isDead = 0;
+        enemies[2].x = 400; enemies[2].y = 80;  enemies[2].hp = 1; enemies[2].lastHit = 0; enemies[2].isDead = 0;
     }
 }
 
@@ -92,12 +87,9 @@ void drawIsaac(int cx, int cy) {
 }
 
 void drawFly(int cx, int cy) {
-    // Крылья (полупрозрачные белые)
     drawCircle(cx - 4, cy - 4, 3, 0x88FFFFFF);
     drawCircle(cx + 4, cy - 4, 3, 0x88FFFFFF);
-    // Тело (черное)
     drawCircle(cx, cy, 5, 0xFF000000);
-    // Глаза (красные)
     drawRect(cx - 2, cy - 2, 2, 2, 0xFFFF0000);
     drawRect(cx + 1, cy - 2, 2, 2, 0xFFFF0000);
 }
@@ -135,15 +127,16 @@ int main() {
         if (!checkCollision(player.x + moveX, player.y)) player.x += moveX;
         if (!checkCollision(player.x, player.y + moveY)) player.y += moveY;
 
-        // Проверка перехода в дверь (если врагов нет)
+        // Проверка перехода в дверь (ТОЛЬКО если врагов нет и нажата кнопка ВВЕРХ)
         if (enemyCount == 0) {
             int cx = (int)(player.x / 8);
             int cy = (int)(player.y / 8);
-            if (cx >= 57) { // Если подошел к правой стене
+            // Если мы у двери и жмем вправо
+            if (cx >= 57 && (pad.Lx > 192 || (pad.Buttons & PSP_CTRL_CIRCLE))) {
                 currentRoom++;
-                generateRoom(); // Очищаем комнату
-                spawnEnemies(); // Спавним врагов в новой
-                player.x = 20;  // Появляемся слева
+                generateRoom(); 
+                spawnEnemies(); 
+                player.x = 30; 
                 player.y = 136;
             }
         }
@@ -180,6 +173,8 @@ int main() {
                 for(int e = 0; e < enemyCount; e++) {
                     if (enemies[e].hp > 0 && fabs(bullets[i].x - enemies[e].x) < 12 && fabs(bullets[i].y - enemies[e].y) < 12) {
                         enemies[e].hp = 0;
+                        enemies[e].isDead = 1; // Помечаем как мертвого (для крови)
+                        enemiesKilled++;
                         for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
                         bulletCount--; i--; break;
                     }
@@ -209,17 +204,24 @@ int main() {
                 if (enemies[e].lastHit > 0) enemies[e].lastHit--;
             }
         }
-        enemyCount = aliveEnemies; // Обновляем счетчик живых
+        enemyCount = aliveEnemies; 
 
         // 5. Отрисовка
+        // Кровь на полу
+        for (int e = 0; e < 3; e++) {
+            if (enemies[e].isDead) {
+                drawCircle((int)enemies[e].x, (int)enemies[e].y, 8, 0xFF880000); // Темно-красная лужа
+            }
+        }
+
         // Стены и двери
         for (int y = 0; y < 31; y++) {
             for (int x = 0; x < 59; x++) {
                 if (room[y][x] == 1) {
                     drawRect(x * 8, y * 8, 8, 8, 0xFF444444); 
                 } else if (room[y][x] == 2) {
-                    // Дверь (темный прямоугольник)
-                    unsigned int doorColor = (enemyCount == 0) ? 0xFF888888 : 0xFF222222; // Открыта или закрыта
+                    // Дверь (черная, открывается когда врагов нет)
+                    unsigned int doorColor = (enemyCount == 0) ? 0xFF222222 : 0xFF000000; 
                     drawRect(x * 8, y * 8, 8, 8, doorColor);
                 }
             }
@@ -238,14 +240,12 @@ int main() {
         // Интерфейс (Сердечки)
         int heartX = 10;
         for (int i = 0; i < 3; i++) {
-            // Рисуем контур сердечка (красный)
             drawRect(heartX, 10, 8, 8, 0xFFFF0000);
             drawRect(heartX + 8, 10, 8, 8, 0xFFFF0000);
             drawRect(heartX + 2, 18, 12, 4, 0xFFFF0000);
             drawRect(heartX + 4, 22, 8, 4, 0xFFFF0000);
             drawRect(heartX + 6, 26, 4, 4, 0xFFFF0000);
             
-            // Заливка HP (черный цвет = пусто)
             int thisHeart = player.hp - (i * 2);
             if (thisHeart <= 0) {
                 drawRect(heartX + 2, 12, 12, 6, 0xFF000000);
