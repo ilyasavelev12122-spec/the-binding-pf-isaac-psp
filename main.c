@@ -12,14 +12,12 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 #define SCREEN_H 272
 #define BUF_WIDTH 512
 
-// Один буфер для рисования
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
-// Игрок
 typedef struct { float x, y; float vy; int isGrounded; } Player;
 Player player = { 100.0f, 200.0f, 0.0f, 1 };
 
-// Препятствия
+// 0 - шип, 1 - блок, 2 - платформа
 typedef struct { float x, y; float w, h; int type; int active; } Obstacle;
 #define MAX_OBSTACLES 12
 Obstacle obstacles[MAX_OBSTACLES];
@@ -29,7 +27,6 @@ int score = 0;
 int gameOver = 0;
 float spawnTimer = 0.0f;
 
-// Быстрая отрисовка прямоугольника
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     if (x >= SCREEN_W || y >= SCREEN_H || x + w <= 0 || y + h <= 0) return;
     if (x < 0) { w += x; x = 0; }
@@ -55,7 +52,7 @@ void spawnObstacle() {
         if (!obstacles[i].active) {
             int type = rand() % 3; // 0 - шип, 1 - блок, 2 - платформа
             
-            if (type == 0) { // Шип (треугольник, но рисуем как блок для оптимизации)
+            if (type == 0) { // Шип
                 obstacles[i].x = SCREEN_W + 20; obstacles[i].y = 220;
                 obstacles[i].w = 20; obstacles[i].h = 20; obstacles[i].type = 1;
             } else if (type == 1) { // Блок
@@ -84,8 +81,7 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        // Быстрая заливка фона (однотонный цвет, без циклов for)
-        // Используем memset для скорости
+        // Фон
         for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF1A0033;
 
         if (!gameOver) {
@@ -97,21 +93,31 @@ int main() {
             player.vy += 0.6f;
             player.y += player.vy;
 
+            // 1. Проверка земли (пол)
             player.isGrounded = 0;
             if (player.y >= 220.0f) {
                 player.y = 220.0f; player.vy = 0.0f; player.isGrounded = 1;
             }
 
-            // Коллизии
+            // 2. Коллизии с препятствиями
             for (int i = 0; i < MAX_OBSTACLES; i++) {
                 if (obstacles[i].active) {
-                    if (obstacles[i].type == 3) { // Платформа
-                        if (checkCollision(player.x + 4, player.y + 24, 20, 4, obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h)) {
-                            if (player.vy >= 0) {
-                                player.y = obstacles[i].y - 28; player.vy = 0.0f; player.isGrounded = 1;
+                    // Если это блок или платформа
+                    if (obstacles[i].type == 2 || obstacles[i].type == 3) {
+                        // Проверяем, касается ли игрок блока
+                        if (checkCollision(player.x + 2, player.y + 2, 24, 24, obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h)) {
+                            
+                            // Если мы падаем сверху (наши ноги выше середины блока) и скорость падения положительная
+                            if (player.vy >= 0 && (player.y + 24) <= (obstacles[i].y + 10)) {
+                                player.y = obstacles[i].y - 28; // Ставим на блок
+                                player.vy = 0.0f;
+                                player.isGrounded = 1;
+                            } else {
+                                // Если врезались боком — смерть
+                                gameOver = 1;
                             }
                         }
-                    } else if (obstacles[i].type == 1 || obstacles[i].type == 2) { // Убивают
+                    } else if (obstacles[i].type == 1) { // Шип
                         if (checkCollision(player.x + 4, player.y + 4, 20, 20, obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h)) {
                             gameOver = 1;
                         }
@@ -119,7 +125,7 @@ int main() {
                 }
             }
 
-            // Движение
+            // 3. Движение препятствий
             spawnTimer += 1.0f;
             if (spawnTimer > 70.0f) { spawnObstacle(); spawnTimer = 0.0f; gameSpeed += 0.05f; }
 
@@ -140,20 +146,29 @@ int main() {
 
         // Земля
         drawRect(0, 240, SCREEN_W, 32, 0xFF0000AA);
-        drawRect(0, 240, SCREEN_W, 2, 0xFF00FFFF); // Неоновая линия
+        drawRect(0, 240, SCREEN_W, 2, 0xFF00FFFF);
 
-        // Игрок (Простой желтый квадрат с черным контуром)
-        drawRect((int)player.x, (int)player.y, 28, 28, 0xFF000000);
-        drawRect((int)player.x + 2, (int)player.y + 2, 24, 24, 0xFFFFD700);
+        // --- ИГРОК (Кубик как на фото) ---
+        int px = (int)player.x;
+        int py = (int)player.y;
         
-        // Глаза
-        drawRect((int)player.x + 16, (int)player.y + 8, 6, 6, 0xFFFFFFFF);
-        drawRect((int)player.x + 18, (int)player.y + 10, 4, 4, 0xFF000000);
+        // Внешний контур (черный)
+        drawRect(px, py, 28, 28, 0xFF000000);
+        // Внешний куб (зеленый)
+        drawRect(px + 2, py + 2, 24, 24, 0xFF00FF00);
+        // Внутренний контур (черный)
+        drawRect(px + 8, py + 8, 12, 12, 0xFF000000);
+        // Внутренний ромб (зеленый)
+        drawRect(px + 10, py + 10, 8, 8, 0xFF00FF00);
+        
+        // Глаза (черные)
+        drawRect(px + 14, py + 14, 4, 4, 0xFF000000); // Левый глаз
+        drawRect(px + 20, py + 14, 4, 4, 0xFF000000); // Правый глаз
 
         // Препятствия
         for (int i = 0; i < MAX_OBSTACLES; i++) {
             if (obstacles[i].active) {
-                if (obstacles[i].type == 1) { // Шип (рисуем как блок с обводкой)
+                if (obstacles[i].type == 1) { // Шип
                     drawRect(obstacles[i].x, obstacles[i].y, obstacles[i].w, obstacles[i].h, 0xFF000000);
                     drawRect(obstacles[i].x + 2, obstacles[i].y + 2, obstacles[i].w - 4, obstacles[i].h - 4, 0xFF00FFFF);
                 } else if (obstacles[i].type == 2) { // Блок
