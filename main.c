@@ -36,39 +36,31 @@ int map[MAP_H][MAP_W] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
 };
 
-// Игрок
 float playerX = 2.0f;
 float playerY = 2.0f;
 float playerAngle = 0.0f;
 
-// Враг (спрайт)
+// Враг
 float enemyX = 6.5f;
 float enemyY = 6.5f;
 int enemyAlive = 1;
+float enemyDir = 1.0f; // 1 - вправо, -1 - влево
+float enemyTimer = 0.0f;
 
-// Текстура кирпича (16x16)
-#define TEX_SIZE 16
+// Текстура (уменьшили до 8x8 для оптимизации и мелких кирпичей)
+#define TEX_SIZE 8
 unsigned int texture[TEX_SIZE][TEX_SIZE];
 
-// Функция генерации текстуры кирпича
+// Z-buffer для перекрытия врагов стенами
+float zBuffer[SCREEN_W];
+
 void generateTexture() {
     for (int y = 0; y < TEX_SIZE; y++) {
         for (int x = 0; x < TEX_SIZE; x++) {
-            // Кирпичная кладка
-            if (y % 8 < 2 || (x + (y/8)*4) % 8 < 2) {
-                texture[y][x] = 0xFF333333; // Швы (темные)
+            if (y == 0 || x == 0) {
+                texture[y][x] = 0xFF222222; // Швы
             } else {
-                texture[y][x] = 0xFFAA3333; // Кирпич (красный)
-            }
-        }
-    }
-}
-
-void drawRect(int x, int y, int w, int h, unsigned int color) {
-    for (int i = y; i < y + h; i++) {
-        for (int j = x; j < x + w; j++) {
-            if (i >= 0 && i < SCREEN_H && j >= 0 && j < SCREEN_W) {
-                frameBuffer[i * BUF_WIDTH + j] = color;
+                texture[y][x] = 0xFFCC4444; // Кирпич
             }
         }
     }
@@ -84,39 +76,42 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        // Очистка (Небо и Земля)
+        // Очистка
         for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
             if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF444444;
             else frameBuffer[i] = 0xFF222222;
         }
 
         // 1. Управление
-        float moveSpeed = 0.05f;
-        float rotSpeed = 0.05f;
+        float moveSpeed = 0.06f;
+        float rotSpeed = 0.06f;
 
         if (pad.Ly < 64) {
             float nextX = playerX + cosf(playerAngle) * moveSpeed;
             float nextY = playerY + sinf(playerAngle) * moveSpeed;
-            if (map[(int)nextY][(int)nextX] == 0) {
-                playerX = nextX;
-                playerY = nextY;
-            }
+            if (map[(int)nextY][(int)nextX] == 0) { playerX = nextX; playerY = nextY; }
         }
         if (pad.Ly > 192) {
             float nextX = playerX - cosf(playerAngle) * moveSpeed;
             float nextY = playerY - sinf(playerAngle) * moveSpeed;
-            if (map[(int)nextY][(int)nextX] == 0) {
-                playerX = nextX;
-                playerY = nextY;
-            }
+            if (map[(int)nextY][(int)nextX] == 0) { playerX = nextX; playerY = nextY; }
         }
         if (pad.Lx < 64) playerAngle -= rotSpeed;
         if (pad.Lx > 192) playerAngle += rotSpeed;
-        
         if (pad.Buttons & PSP_CTRL_LTRIGGER) playerAngle -= rotSpeed;
         if (pad.Buttons & PSP_CTRL_RTRIGGER) playerAngle += rotSpeed;
 
-        // 2. Raycasting и Текстуры
+        // 2. ИИ Врага (патрулирование)
+        if (enemyAlive) {
+            enemyTimer += 0.01f;
+            if (enemyTimer > 3.0f) { // Меняет направление каждые 3 секунды
+                enemyDir *= -1.0f;
+                enemyTimer = 0.0f;
+            }
+            enemyX += enemyDir * 0.02f;
+        }
+
+        // 3. Raycasting
         for (int x = 0; x < SCREEN_W; x++) {
             float cameraX = 2 * x / (float)SCREEN_W - 1;
             float rayDirX = cosf(playerAngle) - sinf(playerAngle) * cameraX;
@@ -124,14 +119,10 @@ int main() {
             
             int mapX = (int)playerX;
             int mapY = (int)playerY;
-            
-            float sideDistX;
-            float sideDistY;
+            float sideDistX, sideDistY;
             float deltaDistX = fabsf(1 / rayDirX);
             float deltaDistY = fabsf(1 / rayDirY);
-            int stepX, stepY;
-            int hit = 0;
-            int side;
+            int stepX, stepY, hit = 0, side;
             
             if (rayDirX < 0) { stepX = -1; sideDistX = (playerX - mapX) * deltaDistX; }
             else { stepX = 1; sideDistX = (mapX + 1.0f - playerX) * deltaDistX; }
@@ -148,13 +139,14 @@ int main() {
             if (side == 0) perpWallDist = (mapX - playerX + (1 - stepX) / 2) / rayDirX;
             else           perpWallDist = (mapY - playerY + (1 - stepY) / 2) / rayDirY;
             
+            zBuffer[x] = perpWallDist; // Сохраняем глубину для этого столбца
+
             int lineHeight = (int)(SCREEN_H / perpWallDist);
             int drawStart = -lineHeight / 2 + SCREEN_H / 2;
             if(drawStart < 0) drawStart = 0;
             int drawEnd = lineHeight / 2 + SCREEN_H / 2;
             if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
             
-            // Координата X текстуры
             float wallX;
             if (side == 0) wallX = playerY + perpWallDist * rayDirY;
             else           wallX = playerX + perpWallDist * rayDirX;
@@ -164,14 +156,12 @@ int main() {
             if(side == 0 && rayDirX > 0) texX = TEX_SIZE - texX - 1;
             if(side == 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
             
-            // Рисуем текстурированную стену
             for (int y = drawStart; y < drawEnd; y++) {
                 int d = y * 256 - SCREEN_H * 128 + lineHeight * 128;
                 int texY = ((d * TEX_SIZE) / lineHeight) / 256;
                 unsigned int color = texture[texY][texX];
                 
-                // Затемнение по расстоянию
-                int intensity = (int)(255 / (perpWallDist * 0.5f));
+                int intensity = (int)(255 / (perpWallDist * 0.8f));
                 if (intensity > 255) intensity = 255;
                 if (intensity < 0) intensity = 0;
                 unsigned int r = (color >> 16) & 0xFF;
@@ -183,43 +173,40 @@ int main() {
             }
         }
 
-        // 3. Рисуем врага (Спрайт)
+        // 4. Рисуем врага
         if (enemyAlive) {
-            // Вектор от игрока к врагу
             float spriteX = enemyX - playerX;
             float spriteY = enemyY - playerY;
 
-            // Инвертируем матрицу камеры
-            float invDet = 1.0f / (cosf(playerAngle) * sinf(playerAngle + 1.5708f) - sinf(playerAngle) * cosf(playerAngle + 1.5708f)); // Примерно
+            float invDet = 1.0f / (cosf(playerAngle) * sinf(playerAngle + 1.5708f) - sinf(playerAngle) * cosf(playerAngle + 1.5708f));
             float transformX = invDet * (sinf(playerAngle) * spriteY - cosf(playerAngle) * spriteX);
-            float transformY = invDet * (-cosf(playerAngle) * spriteY - sinf(playerAngle) * spriteX); // Глубина
+            float transformY = invDet * (-cosf(playerAngle) * spriteY - sinf(playerAngle) * spriteX);
 
-            int spriteScreenX = (int)((SCREEN_W / 2) * (1 + transformX / transformY));
-            
-            // Размер спрайта
-            int spriteHeight = abs((int)(SCREEN_H / transformY));
-            int drawStartY = -spriteHeight / 2 + SCREEN_H / 2;
-            if(drawStartY < 0) drawStartY = 0;
-            int drawEndY = spriteHeight / 2 + SCREEN_H / 2;
-            if(drawEndY >= SCREEN_H) drawEndY = SCREEN_H - 1;
+            if (transformY > 0) { // Впереди
+                int spriteScreenX = (int)((SCREEN_W / 2) * (1 + transformX / transformY));
+                
+                // Размер врага уменьшен в 2 раза (по сравнению с оригиналом)
+                int spriteHeight = abs((int)((SCREEN_H / transformY) * 0.5f));
+                int drawStartY = -spriteHeight / 2 + SCREEN_H / 2;
+                if(drawStartY < 0) drawStartY = 0;
+                int drawEndY = spriteHeight / 2 + SCREEN_H / 2;
+                if(drawEndY >= SCREEN_H) drawEndY = SCREEN_H - 1;
 
-            int spriteWidth = abs((int)(SCREEN_H / transformY));
-            int drawStartX = -spriteWidth / 2 + spriteScreenX;
-            if(drawStartX < 0) drawStartX = 0;
-            int drawEndX = spriteWidth / 2 + spriteScreenX;
-            if(drawEndX >= SCREEN_W) drawEndX = SCREEN_W - 1;
+                int spriteWidth = abs((int)((SCREEN_H / transformY) * 0.5f));
+                int drawStartX = -spriteWidth / 2 + spriteScreenX;
+                if(drawStartX < 0) drawStartX = 0;
+                int drawEndX = spriteWidth / 2 + spriteScreenX;
+                if(drawEndX >= SCREEN_W) drawEndX = SCREEN_W - 1;
 
-            // Рисуем (просто красный прямоугольник для простоты)
-            if (transformY > 0) { // Если враг перед нами
                 for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
-                    // Здесь должна быть проверка на Z-buffer (чтобы стены перекрывали врага)
-                    // Для простоты рисуем поверх
-                    for (int y = drawStartY; y < drawEndY; y++) {
-                        // Рисуем голову и тело
-                        if (y < drawStartY + spriteHeight / 3) {
-                            frameBuffer[y * BUF_WIDTH + stripe] = 0xFF000000; // Волосы/шляпа
-                        } else {
-                            frameBuffer[y * BUF_WIDTH + stripe] = 0xFFFF0000; // Тело (красное)
+                    // Z-buffer: если враг дальше стены, не рисуем
+                    if (transformY < zBuffer[stripe]) {
+                        for (int y = drawStartY; y < drawEndY; y++) {
+                            if (y < drawStartY + spriteHeight / 3) {
+                                frameBuffer[y * BUF_WIDTH + stripe] = 0xFF000000; // Голова
+                            } else {
+                                frameBuffer[y * BUF_WIDTH + stripe] = 0xFFFF0000; // Тело
+                            }
                         }
                     }
                 }
