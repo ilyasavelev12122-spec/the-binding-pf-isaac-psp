@@ -18,12 +18,16 @@ typedef struct { float x, y; int hp; int lastShot; } Player;
 typedef struct { float x, y; int hp; int lastHit; } Enemy;
 typedef struct { float x, y, dx, dy; int life; } Bullet;
 
-Player player = { 240, 136, 6, 0 }; // 6 HP (3 сердечка по 2 половинки)
-Enemy enemies[3] = { {100, 100, 1, 0}, {380, 200, 1, 0}, {240, 50, 1, 0} };
+Player player = { 240, 136, 6, 0 }; 
+Enemy enemies[3]; // Массив врагов
+int enemyCount = 0; // Сколько врагов в комнате сейчас
+
 Bullet bullets[30];
 int bulletCount = 0;
 
+// 0 - пусто, 1 - стена, 2 - дверь
 int room[31][59];
+int currentRoom = 0; // Номер комнаты
 
 void generateRoom() {
     for (int y = 0; y < 31; y++) {
@@ -31,6 +35,28 @@ void generateRoom() {
             if (x == 0 || x == 58 || y == 0 || y == 30) room[y][x] = 1;
             else room[y][x] = 0;
         }
+    }
+    
+    // Дверь в правой стене
+    room[15][58] = 2;
+    room[16][58] = 2;
+    
+    // Ставим игрока слева
+    player.x = 60;
+    player.y = 136;
+}
+
+void spawnEnemies() {
+    enemyCount = 0;
+    if (currentRoom == 0) {
+        // В первой комнате нет врагов (пустая)
+        enemyCount = 0;
+    } else {
+        // В следующих комнатах спавним мух
+        enemyCount = 3;
+        enemies[0].x = 200; enemies[0].y = 100; enemies[0].hp = 1; enemies[0].lastHit = 0;
+        enemies[1].x = 350; enemies[1].y = 200; enemies[1].hp = 1; enemies[1].lastHit = 0;
+        enemies[2].x = 400; enemies[2].y = 80;  enemies[2].hp = 1; enemies[2].lastHit = 0;
     }
 }
 
@@ -44,7 +70,6 @@ void drawRect(int x, int y, int w, int h, unsigned int color) {
     }
 }
 
-// Рисуем пиксельный круг (для врагов)
 void drawCircle(int cx, int cy, int radius, unsigned int color) {
     for (int y = -radius; y <= radius; y++) {
         for (int x = -radius; x <= radius; x++) {
@@ -59,15 +84,22 @@ void drawCircle(int cx, int cy, int radius, unsigned int color) {
     }
 }
 
-// Рисуем пиксельного человечка (Айзек)
 void drawIsaac(int cx, int cy) {
-    // Тело (телесный цвет)
     drawCircle(cx, cy + 2, 6, 0xFFF5CBA7); 
-    // Голова (светлее)
     drawCircle(cx, cy - 4, 5, 0xFFFFE0B2);
-    // Глаза (черные)
     drawRect(cx - 3, cy - 6, 2, 2, 0xFF000000);
     drawRect(cx + 2, cy - 6, 2, 2, 0xFF000000);
+}
+
+void drawFly(int cx, int cy) {
+    // Крылья (полупрозрачные белые)
+    drawCircle(cx - 4, cy - 4, 3, 0x88FFFFFF);
+    drawCircle(cx + 4, cy - 4, 3, 0x88FFFFFF);
+    // Тело (черное)
+    drawCircle(cx, cy, 5, 0xFF000000);
+    // Глаза (красные)
+    drawRect(cx - 2, cy - 2, 2, 2, 0xFFFF0000);
+    drawRect(cx + 1, cy - 2, 2, 2, 0xFFFF0000);
 }
 
 int checkCollision(float x, float y) {
@@ -82,17 +114,18 @@ int main() {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     srand(time(NULL));
+    
     generateRoom();
+    spawnEnemies();
     
     SceCtrlData pad;
 
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        // Очистка экрана
         for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF1A1A2E;
 
-        // 1. Движение (Стик)
+        // 1. Движение
         float moveX = 0, moveY = 0;
         if (pad.Lx < 64) moveX = -3.0f;
         if (pad.Lx > 192) moveX = 3.0f;
@@ -102,13 +135,26 @@ int main() {
         if (!checkCollision(player.x + moveX, player.y)) player.x += moveX;
         if (!checkCollision(player.x, player.y + moveY)) player.y += moveY;
 
-        // 2. Стрельба по кнопкам
+        // Проверка перехода в дверь (если врагов нет)
+        if (enemyCount == 0) {
+            int cx = (int)(player.x / 8);
+            int cy = (int)(player.y / 8);
+            if (cx >= 57) { // Если подошел к правой стене
+                currentRoom++;
+                generateRoom(); // Очищаем комнату
+                spawnEnemies(); // Спавним врагов в новой
+                player.x = 20;  // Появляемся слева
+                player.y = 136;
+            }
+        }
+
+        // 2. Стрельба
         float shotDx = 0, shotDy = 0;
         int wantShoot = 0;
-        if (pad.Buttons & PSP_CTRL_TRIANGLE) { shotDy = -7.0f; wantShoot = 1; } // Вверх
-        if (pad.Buttons & PSP_CTRL_CROSS)    { shotDy = 7.0f;  wantShoot = 1; } // Вниз
-        if (pad.Buttons & PSP_CTRL_SQUARE)   { shotDx = -7.0f; wantShoot = 1; } // Влево
-        if (pad.Buttons & PSP_CTRL_CIRCLE)   { shotDx = 7.0f;  wantShoot = 1; } // Вправо
+        if (pad.Buttons & PSP_CTRL_TRIANGLE) { shotDy = -7.0f; wantShoot = 1; }
+        if (pad.Buttons & PSP_CTRL_CROSS)    { shotDy = 7.0f;  wantShoot = 1; }
+        if (pad.Buttons & PSP_CTRL_SQUARE)   { shotDx = -7.0f; wantShoot = 1; }
+        if (pad.Buttons & PSP_CTRL_CIRCLE)   { shotDx = 7.0f;  wantShoot = 1; }
 
         if (wantShoot && player.lastShot <= 0 && bulletCount < 30) {
             bullets[bulletCount].x = player.x;
@@ -131,7 +177,7 @@ int main() {
                 for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
                 bulletCount--; i--;
             } else {
-                for(int e = 0; e < 3; e++) {
+                for(int e = 0; e < enemyCount; e++) {
                     if (enemies[e].hp > 0 && fabs(bullets[i].x - enemies[e].x) < 12 && fabs(bullets[i].y - enemies[e].y) < 12) {
                         enemies[e].hp = 0;
                         for (int j = i; j < bulletCount - 1; j++) bullets[j] = bullets[j+1];
@@ -141,9 +187,11 @@ int main() {
             }
         }
 
-        // 4. ИИ Врагов (Мухи)
-        for (int e = 0; e < 3; e++) {
+        // 4. Враги (Мухи)
+        int aliveEnemies = 0;
+        for (int e = 0; e < enemyCount; e++) {
             if (enemies[e].hp > 0) {
+                aliveEnemies++;
                 float dx = player.x - enemies[e].x;
                 float dy = player.y - enemies[e].y;
                 float dist = sqrtf(dx*dx + dy*dy);
@@ -154,41 +202,35 @@ int main() {
                     if (!checkCollision(nextX, enemies[e].y)) enemies[e].x = nextX;
                     if (!checkCollision(enemies[e].x, nextY)) enemies[e].y = nextY;
                 }
-                
-                // Если муха касается игрока - урон
-                if (dist < 15) {
-                    if (enemies[e].lastHit <= 0) {
-                        player.hp -= 1; // Отнимаем половинку сердечка
-                        enemies[e].lastHit = 60; // Не бьет каждую секунду
-                    }
+                if (dist < 15 && enemies[e].lastHit <= 0) {
+                    player.hp -= 1;
+                    enemies[e].lastHit = 60;
                 }
                 if (enemies[e].lastHit > 0) enemies[e].lastHit--;
             }
         }
+        enemyCount = aliveEnemies; // Обновляем счетчик живых
 
         // 5. Отрисовка
-        // Стены
+        // Стены и двери
         for (int y = 0; y < 31; y++) {
             for (int x = 0; x < 59; x++) {
                 if (room[y][x] == 1) {
                     drawRect(x * 8, y * 8, 8, 8, 0xFF444444); 
+                } else if (room[y][x] == 2) {
+                    // Дверь (темный прямоугольник)
+                    unsigned int doorColor = (enemyCount == 0) ? 0xFF888888 : 0xFF222222; // Открыта или закрыта
+                    drawRect(x * 8, y * 8, 8, 8, doorColor);
                 }
             }
         }
 
-        // Игрок
         drawIsaac((int)player.x, (int)player.y);
 
-        // Враги (Мухи - черные с красными глазами)
-        for (int e = 0; e < 3; e++) {
-            if (enemies[e].hp > 0) {
-                drawCircle((int)enemies[e].x, (int)enemies[e].y, 6, 0xFF000000);
-                drawRect((int)enemies[e].x - 3, (int)enemies[e].y - 2, 2, 2, 0xFFFF0000);
-                drawRect((int)enemies[e].x + 1, (int)enemies[e].y - 2, 2, 2, 0xFFFF0000);
-            }
+        for (int e = 0; e < enemyCount; e++) {
+            if (enemies[e].hp > 0) drawFly((int)enemies[e].x, (int)enemies[e].y);
         }
 
-        // Пули (Голубые слезы)
         for (int i = 0; i < bulletCount; i++) {
             drawCircle((int)bullets[i].x, (int)bullets[i].y, 3, 0xFF00FFFF);
         }
@@ -203,33 +245,26 @@ int main() {
             drawRect(heartX + 4, 22, 8, 4, 0xFFFF0000);
             drawRect(heartX + 6, 26, 4, 4, 0xFFFF0000);
             
-            // Заливаем здоровье (черный цвет = пусто)
-            // Если у нас 6 HP, то 3 сердечка по 2 половинки
-            int currentHP = player.hp;
-            int heartValue = 2;
-            int thisHeart = currentHP - (i * 2);
-            
+            // Заливка HP (черный цвет = пусто)
+            int thisHeart = player.hp - (i * 2);
             if (thisHeart <= 0) {
-                // Сердечко пустое (закрашиваем черным)
                 drawRect(heartX + 2, 12, 12, 6, 0xFF000000);
                 drawRect(heartX + 4, 18, 8, 4, 0xFF000000);
             } else if (thisHeart == 1) {
-                // Половина (закрашиваем правую часть)
                 drawRect(heartX + 8, 12, 6, 6, 0xFF000000);
                 drawRect(heartX + 6, 18, 6, 4, 0xFF000000);
             }
             heartX += 24;
         }
 
-        // Проверка смерти
+        // Смерть
         if (player.hp <= 0) {
             drawRect(0, 0, SCREEN_W, SCREEN_H, 0x88000000);
-            drawRect(SCREEN_W/2 - 50, SCREEN_H/2 - 10, 100, 20, 0xFFFFFFFF);
-            // Рестарт по кнопке START
-            sceCtrlReadBufferPositive(&pad, 1);
             if (pad.Buttons & PSP_CTRL_START) {
-                player.hp = 6; player.x = 240; player.y = 136;
-                for(int e = 0; e < 3; e++) { enemies[e].hp = 1; }
+                player.hp = 6; player.x = 60; player.y = 136;
+                currentRoom = 0;
+                generateRoom();
+                spawnEnemies();
                 bulletCount = 0;
             }
         }
