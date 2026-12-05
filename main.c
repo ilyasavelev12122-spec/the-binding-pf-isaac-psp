@@ -3,11 +3,11 @@
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <math.h>
-#include <oslib/oslib.h>
 
 PSP_MODULE_INFO("HotlinePSP", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
+#define printf pspDebugScreenPrintf
 #define SCREEN_W 480
 #define SCREEN_H 272
 
@@ -26,24 +26,15 @@ int checkWallCollision(float x, float y) {
 }
 
 int main() {
-    oslInit(0);
-    oslInitGfx(OSL_PF_8888, 1);
-    oslInitConsole();
-    
+    pspDebugScreenInit();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     
     SceCtrlData pad;
-    OSL_COLOR colWhite = {255, 255, 255};
-    OSL_COLOR colRed = {255, 0, 0};
-    OSL_COLOR colYellow = {255, 255, 0};
-    OSL_COLOR colBlue = {0, 0, 255};
 
     while (1) {
-        oslStartDrawing();
-        oslClearScreen(RGB(0, 0, 0));
-        
         sceCtrlReadBufferPositive(&pad, 1);
+        pspDebugScreenClear();
         
         float moveX = 0, moveY = 0;
         if (pad.Buttons & PSP_CTRL_LEFT) moveX = -3.0f;
@@ -113,39 +104,51 @@ int main() {
             }
         }
 
-        oslDrawFillRect(0, 0, SCREEN_W, 10, colBlue);
-        oslDrawFillRect(0, SCREEN_H - 10, SCREEN_W, 10, colBlue);
-        oslDrawFillRect(0, 0, 10, SCREEN_H, colBlue);
-        oslDrawFillRect(SCREEN_W - 10, 0, 10, SCREEN_H, colBlue);
+        // Отрисовка (Символы с цветом)
+        pspDebugScreenSetTextColor(0x0000FF); // Синий
+        for (int i = 0; i < SCREEN_W; i += 8) {
+            pspDebugScreenSetXY(i/8, 0); printf("#");
+            pspDebugScreenSetXY(i/8, 33); printf("#");
+        }
+        for (int i = 0; i < SCREEN_H; i += 8) {
+            pspDebugScreenSetXY(0, i/8); printf("#");
+            pspDebugScreenSetXY(59, i/8); printf("#");
+        }
 
-        oslDrawFillRect(player.x - 5, player.y - 5, 10, 10, colWhite);
-        
+        pspDebugScreenSetTextColor(0xFFFFFF); // Белый
+        pspDebugScreenSetXY((int)(player.x / 8), (int)(player.y / 8));
+        printf("@");
+
+        pspDebugScreenSetTextColor(0xFF0000); // Красный
         for (int e = 0; e < 2; e++) {
             if (enemies[e].hp > 0) {
-                oslDrawFillRect(enemies[e].x - 5, enemies[e].y - 5, 10, 10, colRed);
+                pspDebugScreenSetXY((int)(enemies[e].x / 8), (int)(enemies[e].y / 8));
+                printf("E");
             }
         }
 
+        pspDebugScreenSetTextColor(0xFFFF00); // Желтый
         for (int i = 0; i < bulletCount; i++) {
-            oslDrawFillRect(bullets[i].x - 2, bullets[i].y - 2, 4, 4, colYellow);
+            pspDebugScreenSetXY((int)(bullets[i].x / 8), (int)(bullets[i].y / 8));
+            printf("*");
         }
 
-        oslDrawString(15, 15, "HP: ");
-        oslDrawFillRect(50, 15, player.hp, 10, colRed);
+        pspDebugScreenSetXY(0, 0);
+        pspDebugScreenSetTextColor(0xFFFFFF);
+        printf("HP: %d | Bullets: %d", player.hp, bulletCount);
 
         if (player.hp <= 0) {
-            oslClearScreen(RGB(0,0,0));
-            oslDrawString(180, 130, "GAME OVER");
-            oslEndDrawing();
-            oslSyncFrame();
+            pspDebugScreenClear();
+            pspDebugScreenSetXY(20, 15);
+            printf("GAME OVER! Press START");
+            sceDisplayWaitVblankStart();
             while (!(pad.Buttons & PSP_CTRL_START)) { sceCtrlReadBufferPositive(&pad, 1); }
             player.hp = 100; player.x = 240; player.y = 136;
             enemies[0].hp = 1; enemies[1].hp = 1;
             bulletCount = 0;
         }
 
-        oslEndDrawing();
-        oslSyncFrame();
+        sceDisplayWaitVblankStart();
     }
     return 0;
 }
