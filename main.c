@@ -30,7 +30,7 @@ int checkWallCollision(float x, float y) {
 
 // Функция для рисования цветного квадрата
 void drawRect(float x, float y, float w, float h, unsigned int color) {
-    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16_16 | GU_TRANSFORM_2D, 2, 0, &((struct { short x, y; unsigned int color; }[]){ 
+    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, &((struct { short x, y; unsigned int color; }[]){ 
         {x, y, color}, {x + w, y + h, color} 
     })[0]);
 }
