@@ -47,20 +47,41 @@ int enemyAlive = 1;
 float enemyDir = 1.0f;
 float enemyTimer = 0.0f;
 
-// Текстура
+// --- ТЕКСТУРЫ И СПРАЙТЫ ---
 #define TEX_SIZE 16
 unsigned int texture[TEX_SIZE][TEX_SIZE];
+
+// Спрайт врага (16x16 пикселей)
+// 0 - прозрачный, 1 - черный (контур), 2 - синий (форма), 3 - телесный (лицо)
+unsigned char enemySprite[TEX_SIZE][TEX_SIZE] = {
+    {0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0},
+    {0,0,0,0,1,2,2,2,2,1,0,0,0,0,0,0},
+    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
+    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
+    {0,1,2,2,3,3,3,3,3,3,2,2,1,0,0,0},
+    {0,1,2,3,3,1,3,3,1,3,3,2,1,0,0,0},
+    {0,1,2,3,3,3,3,3,3,3,3,2,1,0,0,0},
+    {0,1,2,2,3,3,1,1,3,3,2,2,1,0,0,0},
+    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
+    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
+    {0,0,0,1,2,2,2,2,2,2,1,0,0,0,0,0},
+    {0,0,1,2,2,2,2,2,2,2,2,1,0,0,0,0},
+    {0,0,1,2,2,1,1,1,1,2,2,1,0,0,0,0},
+    {0,0,1,2,2,1,0,0,1,2,2,1,0,0,0,0},
+    {0,0,1,2,2,1,0,0,1,2,2,1,0,0,0,0},
+    {0,0,1,1,1,0,0,0,0,1,1,1,0,0,0,0}
+};
 
 float zBuffer[SCREEN_W];
 
 void generateTexture() {
     for (int y = 0; y < TEX_SIZE; y++) {
         for (int x = 0; x < TEX_SIZE; x++) {
-            // Рисуем кирпичи (как в Wolfenstein)
-            if (y < 2 || x < 1 || (y % 8 < 2 && (x + (y/8)*8) % 16 < 2)) {
-                texture[y][x] = 0xFF333333; // Темный шов
+            // Кирпичная стена (Wolfenstein стиль)
+            if (y % 8 < 2 || (x + (y/8)*8) % 16 < 2) {
+                texture[y][x] = 0xFF333333; // Швы
             } else {
-                texture[y][x] = 0xFFAA4444; // Красный кирпич
+                texture[y][x] = 0xFF994444; // Кирпич
             }
         }
     }
@@ -76,7 +97,6 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
         
-        // Очистка
         for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
             if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF444444;
             else frameBuffer[i] = 0xFF222222;
@@ -154,13 +174,11 @@ int main() {
             if(side == 1 && rayDirY < 0) texX = TEX_SIZE - texX - 1;
             
             for (int y = drawStart; y < drawEnd; y++) {
-                // ИСПРАВЛЕНИЕ ТЕКСТУРЫ: Берем высоту линии, а не всю высоту экрана
-                int d = y - drawStart; // Текущая высота от начала стены
+                int d = y - drawStart;
                 int texY = (d * TEX_SIZE) / lineHeight;
                 
                 unsigned int color = texture[texY][texX];
                 
-                // Затемнение
                 int intensity = (int)(255 / (perpWallDist * 1.2f));
                 if (intensity > 255) intensity = 255;
                 if (intensity < 0) intensity = 0;
@@ -173,7 +191,7 @@ int main() {
             }
         }
 
-        // 4. Враг
+        // 4. Враг (Спрайт)
         if (enemyAlive) {
             float spriteX = enemyX - playerX;
             float spriteY = enemyY - playerY;
@@ -185,25 +203,43 @@ int main() {
             if (transformY > 0) {
                 int spriteScreenX = (int)((SCREEN_W / 2) * (1 + transformX / transformY));
                 
-                int spriteHeight = abs((int)((SCREEN_H / transformY) * 0.4f)); // Еще меньше
+                int spriteHeight = abs((int)(SCREEN_H / transformY));
                 int drawStartY = -spriteHeight / 2 + SCREEN_H / 2;
-                if(drawStartY < 0) drawStartY = 0;
                 int drawEndY = spriteHeight / 2 + SCREEN_H / 2;
-                if(drawEndY >= SCREEN_H) drawEndY = SCREEN_H - 1;
 
-                int spriteWidth = abs((int)((SCREEN_H / transformY) * 0.4f));
+                int spriteWidth = abs((int)(SCREEN_H / transformY));
                 int drawStartX = -spriteWidth / 2 + spriteScreenX;
-                if(drawStartX < 0) drawStartX = 0;
                 int drawEndX = spriteWidth / 2 + spriteScreenX;
-                if(drawEndX >= SCREEN_W) drawEndX = SCREEN_W - 1;
 
                 for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
+                    if (stripe < 0 || stripe >= SCREEN_W) continue;
                     if (transformY < zBuffer[stripe]) {
+                        int texX = (int)((stripe - (-spriteWidth / 2 + spriteScreenX)) * TEX_SIZE / spriteWidth);
+                        if(texX < 0 || texX >= TEX_SIZE) continue;
+
                         for (int y = drawStartY; y < drawEndY; y++) {
-                            if (y < drawStartY + spriteHeight / 3) {
-                                frameBuffer[y * BUF_WIDTH + stripe] = 0xFF000000; // Голова
-                            } else {
-                                frameBuffer[y * BUF_WIDTH + stripe] = 0xFFFF0000; // Тело
+                            if (y < 0 || y >= SCREEN_H) continue;
+                            
+                            int d = y - drawStartY;
+                            int texY = (d * TEX_SIZE) / spriteHeight;
+                            if(texY < 0 || texY >= TEX_SIZE) continue;
+
+                            int pixel = enemySprite[texY][texX];
+                            if (pixel != 0) {
+                                unsigned int color = 0xFFFFFFFF;
+                                if (pixel == 1) color = 0xFF000000; // Контур
+                                if (pixel == 2) color = 0xFF0000AA; // Синий (форма)
+                                if (pixel == 3) color = 0xFFFFCCAA; // Кожа
+                                
+                                int intensity = (int)(255 / (transformY * 0.5f));
+                                if (intensity > 255) intensity = 255;
+                                if (intensity < 0) intensity = 0;
+                                unsigned int r = (color >> 16) & 0xFF;
+                                unsigned int g = (color >> 8) & 0xFF;
+                                unsigned int b = color & 0xFF;
+                                color = 0xFF000000 | ((r * intensity / 255) << 16) | ((g * intensity / 255) << 8) | (b * intensity / 255);
+
+                                frameBuffer[y * BUF_WIDTH + stripe] = color;
                             }
                         }
                     }
