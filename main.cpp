@@ -15,10 +15,21 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
 float playerX = 240;
-float playerY = 180;
+float playerY = 200;
 float playerSpeed = 2.0f;
 int isMoving = 0;
 float walkTimer = 0;
+
+// Цвета (формат 0xAABBGGRR)
+#define COLOR_BG 0xFF0A0A0A      // Темный фон
+#define COLOR_WALL 0xFF222222    // Стены
+#define COLOR_FLOOR 0xFF1A1A1A   // Пол
+#define COLOR_CEILING 0xFF151515 // Потолок
+#define COLOR_DOOR 0xFF000000    // Дверь
+#define COLOR_BED 0xFF3E5C3E     // Кровать (зеленая)
+#define COLOR_SKIN 0xFFB07A55    // Кожа (правильный цвет)
+#define COLOR_PAJAMA 0xFFCC8888  // Пижама (розовая)
+#define COLOR_HAIR 0xFF3B2612    // Волосы
 
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     for (int i = y; i < y + h; i++) {
@@ -44,46 +55,70 @@ void drawLine(int x0, int y0, int x1, int y1, unsigned int color) {
     }
 }
 
+// Рисуем комнату с мебелью (Спальня Сары)
 void drawRoom() {
-    for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF0A0A0A;
-    drawRect(0, 0, SCREEN_W, 80, 0xFF151515);
+    // Очистка
+    for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = COLOR_BG;
+
+    // Потолок
+    drawRect(0, 0, SCREEN_W, 80, COLOR_CEILING);
     
+    // Левая стена (перспектива)
     for (int y = 0; y < SCREEN_H; y++) {
         int x = 80 - (y * 80 / SCREEN_H); 
-        drawLine(x, y, x + 80, y, 0xFF222222);
+        drawLine(x, y, x + 80, y, COLOR_WALL);
     }
+    // Правая стена (перспектива)
     for (int y = 0; y < SCREEN_H; y++) {
         int x = 400 + (y * 80 / SCREEN_H);
-        drawLine(x, y, x - 80, y, 0xFF222222);
+        drawLine(x, y, x - 80, y, COLOR_WALL);
     }
 
+    // Пол (светлее)
     for (int i = 0; i < 100; i++) {
         int y = 150 + i;
         int x = 80 - (i * 80 / 100);
         int w = 320 + (i * 160 / 100);
-        drawRect(x, y, w, 1, 0xFF1A1A1A);
-    }
-    for (int i = 0; i < 50; i++) {
-        int y = 180 + i;
-        int x = 200 - (i * 20 / 50);
-        int w = 80 + (i * 40 / 50);
-        drawRect(x, y, w, 1, 0xFF551111);
+        drawRect(x, y, w, 1, COLOR_FLOOR);
     }
 
-    drawRect(210, 120, 60, 80, 0xFF000000);
-    drawRect(260, 150, 5, 5, 0xFFAAAAAA);
+    // --- МЕБЕЛЬ ---
+    // Кровать слева
+    drawRect(120, 160, 80, 60, 0xFF444444); // Каркас
+    drawRect(125, 165, 70, 50, COLOR_BED);  // Матрас
+    drawRect(125, 165, 20, 20, 0xFFDDDDDD); // Подушка
+    
+    // Тумбочка справа
+    drawRect(300, 170, 40, 50, 0xFF553311); 
+    
+    // Окно на дальней стене
+    drawRect(200, 90, 60, 40, 0xFF00AAFF); // Стекло
+    drawRect(200, 90, 60, 5, 0xFFAAAAAA);  // Рама
+
+    // Дверь (в центре, на дальней стене)
+    drawRect(220, 130, 40, 70, COLOR_DOOR);
+    drawRect(245, 160, 5, 5, 0xFFFFFF00); // Ручка
 }
 
 void drawSarah(int x, int y, int moving) {
+    // Тень
     drawRect(x - 12, y + 18, 24, 6, 0x88000000);
+    
+    // Ноги (анимация)
     int legOffset = moving ? (int)(sinf(walkTimer) * 4) : 0;
     drawRect(x - 6, y + 10, 5, 10 + legOffset, 0xFF2B1B10);
     drawRect(x + 1, y + 10, 5, 10 - legOffset, 0xFF2B1B10);
-    drawRect(x - 10, y - 10, 20, 20, 0xFFCC8888); 
-    drawRect(x - 15, y - 5, 5, 15, 0xFFCC8888);
-    drawRect(x + 10, y - 5, 5, 15, 0xFFCC8888);
-    drawRect(x - 7, y - 25, 14, 15, 0xFFD2A679);
-    drawRect(x - 8, y - 28, 16, 5, 0xFF4A3B2A);
+
+    // Тело (пижама)
+    drawRect(x - 10, y - 10, 20, 20, COLOR_PAJAMA); 
+    // Руки
+    drawRect(x - 15, y - 5, 5, 15, COLOR_PAJAMA);
+    drawRect(x + 10, y - 5, 5, 15, COLOR_PAJAMA);
+    
+    // Голова
+    drawRect(x - 7, y - 25, 14, 15, COLOR_SKIN);
+    // Волосы
+    drawRect(x - 8, y - 28, 16, 5, COLOR_HAIR);
 }
 
 int main() {
@@ -93,8 +128,10 @@ int main() {
 
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
+
         drawRoom();
 
+        // Управление
         float moveX = 0, moveY = 0;
         isMoving = 0;
         
@@ -109,19 +146,18 @@ int main() {
         playerX += moveX;
         playerY += moveY;
 
+        // Ограничения (чтобы не уйти за пределы комнаты)
         if (playerX < 100) playerX = 100;
         if (playerX > 380) playerX = 380;
-        if (playerY < 120) playerY = 120;
+        if (playerY < 130) playerY = 130;
         if (playerY > 240) playerY = 240;
 
         drawSarah((int)playerX, (int)playerY, isMoving);
 
-        // Вывод на экран
+        // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
-        
-        // Задержка для стабильности (примерно 30 FPS)
-        sceKernelDelayThread(16000);
+        sceKernelDelayThread(16000); // Стабильность
     }
     return 0;
 }
