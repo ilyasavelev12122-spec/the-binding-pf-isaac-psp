@@ -1,64 +1,57 @@
 #include <pspkernel.h>
-#include <pspdebug.h>
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
-PSP_MODULE_INFO("LastOfUsPSP", 0, 1, 1);
+PSP_MODULE_INFO("LastOfUs3D", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define SCREEN_W 480
 #define SCREEN_H 272
 #define BUF_WIDTH 512
-#define TILE_SIZE 32
+#define MAP_W 24
+#define MAP_H 24
+
+// Карта (1 - стена, 0 - пусто)
+int map[MAP_H][MAP_W] = {
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1},
+    {1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1},
+    {1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1},
+    {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
+};
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
-// Карта 15x20 (0 - пол, 1 - стена, 2 - дверь)
-int map[15][20] = {
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
-    {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
-    {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
-    {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,2,0,1,0,0,0,0,0,0,0,1}, // 2 - дверь
-    {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
-};
+float playerX = 12.0f, playerY = 12.0f;
+float playerAngle = 0.0f;
 
-// Координаты
-float playerX = 100, playerY = 100;
-float ellieX = 80, ellieY = 100;
-float infectedX = 400, infectedY = 300;
-
-// Отрисовка прямоугольника (с проверкой границ)
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     for (int i = y; i < y + h; i++) {
         for (int j = x; j < x + w; j++) {
             if (i >= 0 && i < SCREEN_H && j >= 0 && j < SCREEN_W) {
                 frameBuffer[i * BUF_WIDTH + j] = color;
-            }
-        }
-    }
-}
-
-// Отрисовка круга (для зараженного)
-void drawCircle(int cx, int cy, int r, unsigned int color) {
-    for (int y = -r; y <= r; y++) {
-        for (int x = -r; x <= r; x++) {
-            if (x*x + y*y <= r*r) {
-                int px = cx + x, py = cy + y;
-                if (px >= 0 && px < SCREEN_W && py >= 0 && py < SCREEN_H) {
-                    frameBuffer[py * BUF_WIDTH + px] = color;
-                }
             }
         }
     }
@@ -71,71 +64,87 @@ int main() {
 
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
-        
-        // Очистка экрана (темный фон)
-        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF151515;
 
-        // 1. Движение игрока
-        float speed = 2.5f;
-        if (pad.Buttons & PSP_CTRL_LEFT) playerX -= speed;
-        if (pad.Buttons & PSP_CTRL_RIGHT) playerX += speed;
-        if (pad.Buttons & PSP_CTRL_UP) playerY -= speed;
-        if (pad.Buttons & PSP_CTRL_DOWN) playerY += speed;
-
-        // Коллизии (упрощенно)
-        int gx = (int)(playerX / TILE_SIZE);
-        int gy = (int)(playerY / TILE_SIZE);
-        if (map[gy][gx] == 1) {
-            if (pad.Buttons & PSP_CTRL_LEFT) playerX += speed;
-            if (pad.Buttons & PSP_CTRL_RIGHT) playerX -= speed;
-            if (pad.Buttons & PSP_CTRL_UP) playerY += speed;
-            if (pad.Buttons & PSP_CTRL_DOWN) playerY -= speed;
+        // Очистка (Небо и Земля)
+        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
+            if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF222222;
+            else frameBuffer[i] = 0xFF111111;
         }
 
-        // 2. Элли следует за игроком
-        float dx = playerX - ellieX;
-        float dy = playerY - ellieY;
-        float dist = sqrtf(dx*dx + dy*dy);
-        if (dist > 40) {
-            ellieX += (dx / dist) * 2.0f;
-            ellieY += (dy / dist) * 2.0f;
-        }
+        // 1. Управление
+        float moveSpeed = 0.05f;
+        float rotSpeed = 0.05f;
+        float moveX = 0, moveY = 0;
 
-        // 3. Зараженный преследует
-        float dx2 = playerX - infectedX;
-        float dy2 = playerY - infectedY;
-        float dist2 = sqrtf(dx2*dx2 + dy2*dy2);
-        if (dist2 > 0) {
-            infectedX += (dx2 / dist2) * 1.0f;
-            infectedY += (dy2 / dist2) * 1.0f;
-        }
+        if (pad.Ly < 64) { moveX = cosf(playerAngle) * moveSpeed; moveY = sinf(playerAngle) * moveSpeed; }
+        if (pad.Ly > 192) { moveX = -cosf(playerAngle) * moveSpeed; moveY = -sinf(playerAngle) * moveSpeed; }
+        if (pad.Lx < 64) playerAngle -= rotSpeed;
+        if (pad.Lx > 192) playerAngle += rotSpeed;
 
-        // --- ОТРИСОВКА ---
-        // Карта (тайлы)
-        for (int y = 0; y < 15; y++) {
-            for (int x = 0; x < 20; x++) {
-                int px = x * TILE_SIZE;
-                int py = y * TILE_SIZE;
-                if (map[y][x] == 1) {
-                    drawRect(px, py, TILE_SIZE, TILE_SIZE, 0xFF333333); // Стена
-                    drawRect(px, py, TILE_SIZE, 2, 0xFF555555); // Блик
-                } else if (map[y][x] == 2) {
-                    drawRect(px, py, TILE_SIZE, TILE_SIZE, 0xFF000000); // Дверь (черная)
-                    drawRect(px, py, TILE_SIZE, 2, 0xFF888888); // Рамка
-                }
+        // Коллизии
+        if (map[(int)(playerY)][(int)(playerX + moveX)] == 0) playerX += moveX;
+        if (map[(int)(playerY + moveY)][(int)(playerX)] == 0) playerY += moveY;
+
+        // --- ТРЮК ДЛЯ ТРЕТЬЕГО ЛИЦА ---
+        // Камера отодвинута назад от игрока (на 1.5 клетки)
+        float cameraX = playerX - cosf(playerAngle) * 1.5f;
+        float cameraY = playerY - sinf(playerAngle) * 1.5f;
+
+        // 2. Raycasting (из точки камеры)
+        for (int x = 0; x < SCREEN_W; x++) {
+            float camPlane = 2 * x / (float)SCREEN_W - 1;
+            float rayDirX = cosf(playerAngle) - sinf(playerAngle) * camPlane;
+            float rayDirY = sinf(playerAngle) + cosf(playerAngle) * camPlane;
+
+            int mapX = (int)cameraX;
+            int mapY = (int)cameraY;
+            float sideDistX, sideDistY;
+            float deltaDistX = fabsf(1 / rayDirX);
+            float deltaDistY = fabsf(1 / rayDirY);
+            int stepX, stepY, hit = 0, side;
+
+            if (rayDirX < 0) { stepX = -1; sideDistX = (cameraX - mapX) * deltaDistX; }
+            else { stepX = 1; sideDistX = (mapX + 1.0f - cameraX) * deltaDistX; }
+            if (rayDirY < 0) { stepY = -1; sideDistY = (cameraY - mapY) * deltaDistY; }
+            else { stepY = 1; sideDistY = (mapY + 1.0f - cameraY) * deltaDistY; }
+
+            while (hit == 0) {
+                if (sideDistX < sideDistY) { sideDistX += deltaDistX; mapX += stepX; side = 0; }
+                else { sideDistY += deltaDistY; mapY += stepY; side = 1; }
+                if (map[mapY][mapX] > 0) hit = 1;
+            }
+
+            float perpWallDist;
+            if (side == 0) perpWallDist = (mapX - cameraX + (1 - stepX) / 2) / rayDirX;
+            else           perpWallDist = (mapY - cameraY + (1 - stepY) / 2) / rayDirY;
+
+            int lineHeight = (int)(SCREEN_H / perpWallDist);
+            int drawStart = -lineHeight / 2 + SCREEN_H / 2;
+            if(drawStart < 0) drawStart = 0;
+            int drawEnd = lineHeight / 2 + SCREEN_H / 2;
+            if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
+
+            unsigned int color = 0xFFAAAAAA;
+            if (side == 1) color = 0xFF666666;
+            if (perpWallDist > 5) color = 0xFF333333;
+
+            for (int y = drawStart; y < drawEnd; y++) {
+                frameBuffer[y * BUF_WIDTH + x] = color;
             }
         }
 
-        // Зараженный (красный)
-        drawCircle((int)infectedX + 15, (int)infectedY + 15, 12, 0xFF4444AA);
-        
-        // Элли (серая)
-        drawRect((int)ellieX, (int)ellieY, 20, 20, 0xFFAAAAAA);
-        
-        // Джоэл (зеленый)
-        drawRect((int)playerX, (int)playerY, 20, 20, 0xFF336633);
+        // 3. Отрисовка Джоэла (Спиной к нам, в центре)
+        int px = SCREEN_W / 2;
+        int py = SCREEN_H - 40;
 
-        // Вывод на экран
+        // Рюкзак (коричневый)
+        drawRect(px - 15, py - 10, 30, 40, 0xFF4A2A1A);
+        // Тело (зеленая куртка)
+        drawRect(px - 20, py + 30, 40, 20, 0xFF336633);
+        // Голова (сзади)
+        drawRect(px - 10, py - 25, 20, 15, 0xFF8B4513);
+
+        // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
     }
