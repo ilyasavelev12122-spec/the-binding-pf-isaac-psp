@@ -14,7 +14,6 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 #define MAP_W 24
 #define MAP_H 24
 
-// Карта (1 - стена, 0 - пусто)
 int map[MAP_H][MAP_W] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
@@ -65,13 +64,22 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
 
-        // Очистка (Небо и Земля)
-        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
-            if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF222222;
-            else frameBuffer[i] = 0xFF111111;
+        // --- 1. СКАЙБОКС (Градиент неба) ---
+        // Верх - темно-синий, низ (горизонт) - оранжевый (закат)
+        for (int y = 0; y < SCREEN_H; y++) {
+            for (int x = 0; x < SCREEN_W; x++) {
+                if (y < SCREEN_H / 2) {
+                    // Небо (градиент от синего к фиолетовому)
+                    unsigned int skyColor = 0xFF332211 + (y * 3); 
+                    frameBuffer[y * BUF_WIDTH + x] = skyColor;
+                } else {
+                    // Земля/Пол
+                    frameBuffer[y * BUF_WIDTH + x] = 0xFF221100; 
+                }
+            }
         }
 
-        // 1. Управление
+        // Управление
         float moveSpeed = 0.05f;
         float rotSpeed = 0.05f;
         float moveX = 0, moveY = 0;
@@ -81,24 +89,19 @@ int main() {
         if (pad.Lx < 64) playerAngle -= rotSpeed;
         if (pad.Lx > 192) playerAngle += rotSpeed;
 
-        // ЖЕСТКИЕ КОЛЛИЗИИ (проверяем следующую позицию по X и Y отдельно)
+        // Коллизии
         float nextX = playerX + moveX;
         float nextY = playerY + moveY;
-        
-        // Проверка по X
         if (map[(int)playerY][(int)nextX] == 0) playerX = nextX;
-        // Проверка по Y
         if (map[(int)nextY][(int)playerX] == 0) playerY = nextY;
 
-        // --- ТРЮК ДЛЯ ТРЕТЬЕГО ЛИЦА ---
-        // Камера сзади и чуть сверху
-        float cameraDist = 1.8f; // Отодвигаем камеру
-        float cameraHeight = 0.5f; // Поднимаем камеру (эффект наклона)
-        
+        // Камера сзади и сверху
+        float cameraDist = 1.8f; 
+        float cameraHeight = 0.3f; 
         float cameraX = playerX - cosf(playerAngle) * cameraDist;
         float cameraY = playerY - sinf(playerAngle) * cameraDist;
 
-        // 2. Raycasting
+        // --- 2. RAYCASTING (Стены с текстурой) ---
         for (int x = 0; x < SCREEN_W; x++) {
             float camPlane = 2 * x / (float)SCREEN_W - 1;
             float rayDirX = cosf(playerAngle) - sinf(playerAngle) * camPlane;
@@ -126,44 +129,45 @@ int main() {
             if (side == 0) perpWallDist = (mapX - cameraX + (1 - stepX) / 2) / rayDirX;
             else           perpWallDist = (mapY - cameraY + (1 - stepY) / 2) / rayDirY;
 
-            // Эффект высоты камеры (наклон)
             int lineHeight = (int)(SCREEN_H / perpWallDist);
             int drawStart = -lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
             if(drawStart < 0) drawStart = 0;
             int drawEnd = lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
             if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
 
-            // ТЕКСТУРЫ (Кирпичи)
-            unsigned int color1 = 0xFFAAAAAA; // Светлый
-            unsigned int color2 = 0xFF777777; // Темный
-            if (side == 1) { color1 = 0xFF666666; color2 = 0xFF444444; } // Другая сторона
-            
-            // Рисуем полосами (имитация кирпича)
+            // ТЕКСТУРА КИРПИЧА
+            // Цвет основы
+            unsigned int baseColor = (side == 0) ? 0xFFAA8888 : 0xFF886666;
+            // Затемнение по расстоянию
+            if (perpWallDist > 5) baseColor = 0xFF443333;
+            else if (perpWallDist > 3) baseColor = 0xFF664444;
+
+            // Рисуем полосы (кирпичи)
             for (int y = drawStart; y < drawEnd; y++) {
-                if ((y / 8) % 2 == 0) frameBuffer[y * BUF_WIDTH + x] = color1;
-                else frameBuffer[y * BUF_WIDTH + x] = color2;
-                
-                // Затемнение вдали
-                if (perpWallDist > 4) frameBuffer[y * BUF_WIDTH + x] = 0xFF222222;
+                // Горизонтальные швы каждые 8 пикселей
+                if (y % 8 == 0) {
+                    frameBuffer[y * BUF_WIDTH + x] = 0xFF222222; // Шов (темный)
+                } else {
+                    // Вертикальные швы (зависит от x и y)
+                    if ((x + (y / 8) * 4) % 8 == 0) {
+                        frameBuffer[y * BUF_WIDTH + x] = 0xFF222222; 
+                    } else {
+                        frameBuffer[y * BUF_WIDTH + x] = baseColor;
+                    }
+                }
             }
         }
 
-        // 3. Отрисовка Джоэла (Спиной к нам, в центре)
-        // Чем дальше камера, тем меньше Джоэл (масштабируем)
-        int joelW = 40;
-        int joelH = 50;
-        int px = SCREEN_W / 2 - joelW / 2;
-        int py = SCREEN_H - joelH + 10;
-
-        // Рюкзак (коричневый)
+        // --- 3. ДЖОЭЛ (Спиной к нам) ---
+        int px = SCREEN_W / 2 - 20;
+        int py = SCREEN_H - 60;
+        
+        // Рюкзак
         drawRect(px + 5, py, 30, 30, 0xFF4A2A1A);
-        // Тело (куртка)
-        drawRect(px, py + 25, 40, 25, 0xFF336633);
+        // Куртка
+        drawRect(px, py + 25, 40, 30, 0xFF336633);
         // Голова
-        drawRect(px + 12, py - 10, 16, 15, 0xFF8B4513);
-        // Руки
-        drawRect(px - 5, py + 25, 10, 20, 0xFF336633);
-        drawRect(px + 35, py + 25, 10, 20, 0xFF336633);
+        drawRect(px + 12, py - 15, 16, 15, 0xFF8B4513);
 
         // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
