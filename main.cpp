@@ -5,57 +5,25 @@
 #include <string.h>
 #include <stdlib.h>
 
-PSP_MODULE_INFO("TheLastOfUs_3D", 0, 1, 1);
+PSP_MODULE_INFO("LastOfUs_Prologue", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define SCREEN_W 480
 #define SCREEN_H 272
 #define BUF_WIDTH 512
-#define MAP_W 24
-#define MAP_H 24
-
-// Карта: 1 - кирпич, 2 - бетон
-int map[MAP_H][MAP_W] = {
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,0,1},
-    {1,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,1},
-    {1,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,1},
-    {1,0,0,2,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,2,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
-};
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
-float zBuffer[SCREEN_W];
 
-float playerX = 12.0f, playerY = 12.0f;
-float playerAngle = 0.0f;
-int playerHealth = 100;
-int ammo = 15;
-float walkTimer = 0.0f;
+// Локации (0 - Спальня, 1 - Коридор, 2 - Кухня)
+int currentRoom = 0;
+float playerX = 240, playerY = 200;
+float playerSpeed = 2.5f;
+int isMoving = 0;
+float walkTimer = 0;
 
-struct Enemy { float x, y; int alive; };
-Enemy enemies[3] = { {5, 5, 1}, {18, 18, 1}, {20, 5, 1} };
-
-struct Bullet { float x, y, dx, dy; int life; };
-Bullet bullets[10];
+// Для переходов
+int transitionTimer = 0;
+int isTransitioning = 0;
 
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     for (int i = y; i < y + h; i++) {
@@ -67,29 +35,52 @@ void drawRect(int x, int y, int w, int h, unsigned int color) {
     }
 }
 
-// --- АНИМИРОВАННЫЙ ДЖОЭЛ ---
-void drawJoelSprite(int x, int y, int size, int isMoving) {
-    if (size < 5) return;
-    
+void drawSarah(int x, int y, int moving) {
     // Тень
-    drawRect(x - size/4, y + size/2, size/2, size/10, 0xFF000000);
+    drawRect(x - 12, y + 15, 24, 5, 0xFF222222);
     
-    // Ноги (Анимация)
-    int legOffset = isMoving ? (int)(sinf(walkTimer) * size/4) : 0;
-    drawRect(x - size/4, y + size/4, size/8, size/4 + legOffset, 0xFF1A1A1A); // Левая
-    drawRect(x + size/8, y + size/4, size/8, size/4 - legOffset, 0xFF1A1A1A); // Правая
+    // Ноги
+    int legOffset = moving ? (int)(sinf(walkTimer) * 4) : 0;
+    drawRect(x - 6, y + 10, 5, 10 + legOffset, 0xFF2B1B10);
+    drawRect(x + 1, y + 10, 5, 10 - legOffset, 0xFF2B1B10);
 
-    // Рюкзак
-    drawRect(x - size/4, y - size/4, size/2, size/2, 0xFF3B2612);
-    // Куртка
-    drawRect(x - size/2, y, size, size/2, 0xFF2E4C2E);
+    // Тело (пижама)
+    drawRect(x - 10, y - 10, 20, 20, 0xFF8888CC); // Светло-синяя пижама
     // Руки
-    drawRect(x - size/2 - size/8, y, size/8, size/2, 0xFF2E4C2E);
-    drawRect(x + size/2, y, size/8, size/2, 0xFF2E4C2E);
+    drawRect(x - 15, y - 5, 5, 15, 0xFF8888CC);
+    drawRect(x + 10, y - 5, 5, 15, 0xFF8888CC);
+    
     // Голова
-    drawRect(x - size/4, y - size/2, size/2, size/4, 0xFFB07A55);
+    drawRect(x - 7, y - 25, 14, 15, 0xFFD2A679);
     // Волосы
-    drawRect(x - size/4, y - size/2 - size/8, size/2, size/8, 0xFF3B2612);
+    drawRect(x - 8, y - 28, 16, 5, 0xFF4A3B2A);
+}
+
+// --- ОТРИСОВКА КОМНАТ ---
+void drawRoom0() { // Спальня
+    drawRect(0, 0, SCREEN_W, SCREEN_H, 0xFF2A2A2A); // Стены
+    drawRect(100, 50, 280, 150, 0xFF111111); // Окно
+    drawRect(200, 200, 80, 60, 0xFF3E5C3E); // Кровать
+    // Дверь (Выход)
+    drawRect(350, 100, 40, 80, 0xFF000000); 
+    drawRect(350, 100, 40, 2, 0xFFFFFFFF); // Ручка
+}
+
+void drawRoom1() { // Коридор
+    drawRect(0, 0, SCREEN_W, SCREEN_H, 0xFF1A1A1A);
+    // Ковер
+    drawRect(50, 0, 380, SCREEN_H, 0xFF881111);
+    // Двери слева и справа
+    drawRect(50, 100, 20, 80, 0xFF000000); 
+    drawRect(410, 100, 20, 80, 0xFF000000);
+}
+
+void drawRoom2() { // Кухня
+    drawRect(0, 0, SCREEN_W, SCREEN_H, 0xFF444444);
+    drawRect(100, 100, 100, 80, 0xFFAAAAAA); // Стол
+    drawRect(300, 50, 50, 100, 0xFF222222); // Холодильник
+    // Выход
+    drawRect(200, 200, 80, 40, 0xFF000000);
 }
 
 int main() {
@@ -97,165 +88,72 @@ int main() {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     SceCtrlData pad;
 
-    for (int i = 0; i < 10; i++) bullets[i].life = 0;
-
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
 
-        // Скайбокс
-        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
-            if (i < BUF_WIDTH * (SCREEN_H / 2)) frameBuffer[i] = 0xFF1A1A2A;
-            else frameBuffer[i] = 0xFF111111;
-        }
-
-        // Управление
-        float moveSpeed = 0.04f;
-        float rotSpeed = 0.04f;
-        float moveX = 0, moveY = 0;
-        int isMoving = 0;
-
-        if (pad.Ly < 64) { moveX = cosf(playerAngle) * moveSpeed; moveY = sinf(playerAngle) * moveSpeed; isMoving = 1; }
-        if (pad.Ly > 192) { moveX = -cosf(playerAngle) * moveSpeed; moveY = -sinf(playerAngle) * moveSpeed; isMoving = 1; }
-        if (pad.Lx < 64) playerAngle -= rotSpeed;
-        if (pad.Lx > 192) playerAngle += rotSpeed;
-
-        // Анимация ходьбы
-        if (isMoving) walkTimer += 0.2f;
-        else walkTimer = 0;
-
-        // Коллизии
-        if (map[(int)playerY][(int)(playerX + moveX)] == 0) playerX += moveX;
-        if (map[(int)(playerY + moveY)][(int)playerX] == 0) playerY += moveY;
-
-        // Стрельба
-        static int shotTimer = 0;
-        if ((pad.Buttons & PSP_CTRL_CROSS) && ammo > 0 && shotTimer <= 0) {
-            for (int i = 0; i < 10; i++) {
-                if (bullets[i].life <= 0) {
-                    bullets[i].x = playerX;
-                    bullets[i].y = playerY;
-                    bullets[i].dx = cosf(playerAngle) * 0.15f;
-                    bullets[i].dy = sinf(playerAngle) * 0.15f;
-                    bullets[i].life = 20;
-                    ammo--;
-                    break;
-                }
+        if (isTransitioning) {
+            // Логика перехода (затемнение)
+            transitionTimer++;
+            if (transitionTimer > 30) {
+                isTransitioning = 0;
+                transitionTimer = 0;
+                // Меняем комнату
+                if (currentRoom == 0) { currentRoom = 1; playerX = 100; playerY = 150; } // В коридор
+                else if (currentRoom == 1) { currentRoom = 2; playerX = 240; playerY = 200; } // На кухню
+                else { currentRoom = 0; playerX = 240; playerY = 200; } // Обратно в спальню
             }
-            shotTimer = 10;
-        }
-        if (shotTimer > 0) shotTimer--;
+        } else {
+            // --- ОТРИСОВКА ТЕКУЩЕЙ КОМНАТЫ ---
+            if (currentRoom == 0) drawRoom0();
+            else if (currentRoom == 1) drawRoom1();
+            else drawRoom2();
 
-        // Пули
-        for (int i = 0; i < 10; i++) {
-            if (bullets[i].life > 0) {
-                bullets[i].x += bullets[i].dx;
-                bullets[i].y += bullets[i].dy;
-                bullets[i].life--;
+            // --- УПРАВЛЕНИЕ ---
+            float moveX = 0, moveY = 0;
+            isMoving = 0;
+            
+            if (pad.Lx < 64) moveX = -playerSpeed;
+            if (pad.Lx > 192) moveX = playerSpeed;
+            if (pad.Ly < 64) moveY = -playerSpeed;
+            if (pad.Ly > 192) moveY = playerSpeed;
+
+            if (moveX != 0 || moveY != 0) isMoving = 1;
+            if (isMoving) walkTimer += 0.2f;
+
+            playerX += moveX;
+            playerY += moveY;
+
+            // Ограничения
+            if (playerX < 50) playerX = 50;
+            if (playerX > 430) playerX = 430;
+            if (playerY < 50) playerY = 50;
+            if (playerY > 230) playerY = 230;
+
+            // Проверка на переход
+            if (currentRoom == 0 && playerX > 380 && playerY > 100 && playerY < 180) {
+                isTransitioning = 1;
             }
-        }
-
-        // Враги
-        for (int i = 0; i < 3; i++) {
-            if (enemies[i].alive) {
-                float dx = playerX - enemies[i].x;
-                float dy = playerY - enemies[i].y;
-                float dist = sqrtf(dx*dx + dy*dy);
-                if (dist < 6.0f) {
-                    enemies[i].x += (dx / dist) * 0.01f;
-                    enemies[i].y += (dy / dist) * 0.01f;
-                }
-                if (dist < 0.8f) playerHealth -= 1;
-
-                for (int b = 0; b < 10; b++) {
-                    if (bullets[b].life > 0) {
-                        if (fabs(bullets[b].x - enemies[i].x) < 0.5f && fabs(bullets[b].y - enemies[i].y) < 0.5f) {
-                            enemies[i].alive = 0;
-                            bullets[b].life = 0;
-                        }
-                    }
-                }
+            if (currentRoom == 1 && playerX > 400) {
+                isTransitioning = 1;
             }
-        }
-
-        // Рендер стен
-        for (int x = 0; x < SCREEN_W; x++) {
-            float cameraX = 2 * x / (float)SCREEN_W - 1;
-            float rayDirX = cosf(playerAngle) - sinf(playerAngle) * cameraX;
-            float rayDirY = sinf(playerAngle) + cosf(playerAngle) * cameraX;
-
-            int mapX = (int)playerX;
-            int mapY = (int)playerY;
-            float sideDistX, sideDistY;
-            float deltaDistX = fabsf(1 / rayDirX);
-            float deltaDistY = fabsf(1 / rayDirY);
-            int stepX, stepY, hit = 0, side;
-
-            if (rayDirX < 0) { stepX = -1; sideDistX = (playerX - mapX) * deltaDistX; }
-            else { stepX = 1; sideDistX = (mapX + 1.0f - playerX) * deltaDistX; }
-            if (rayDirY < 0) { stepY = -1; sideDistY = (playerY - mapY) * deltaDistY; }
-            else { stepY = 1; sideDistY = (mapY + 1.0f - playerY) * deltaDistY; }
-
-            while (hit == 0) {
-                if (sideDistX < sideDistY) { sideDistX += deltaDistX; mapX += stepX; side = 0; }
-                else { sideDistY += deltaDistY; mapY += stepY; side = 1; }
-                if (map[mapY][mapX] > 0) hit = 1;
+            if (currentRoom == 2 && playerY > 200 && playerX > 200 && playerX < 280) {
+                isTransitioning = 1;
             }
 
-            float perpWallDist;
-            if (side == 0) perpWallDist = (mapX - playerX + (1 - stepX) / 2) / rayDirX;
-            else           perpWallDist = (mapY - playerY + (1 - stepY) / 2) / rayDirY;
-
-            zBuffer[x] = perpWallDist;
-
-            int lineHeight = (int)(SCREEN_H / perpWallDist);
-            int drawStart = -lineHeight / 2 + SCREEN_H / 2;
-            if(drawStart < 0) drawStart = 0;
-            int drawEnd = lineHeight / 2 + SCREEN_H / 2;
-            if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
-
-            for (int y = drawStart; y < drawEnd; y++) {
-                if (y % 8 == 0 || (x + (y / 8) * 4) % 8 == 0) {
-                    frameBuffer[y * BUF_WIDTH + x] = 0xFF222222;
-                } else {
-                    frameBuffer[y * BUF_WIDTH + x] = 0xFFAA8888;
-                }
-            }
+            drawSarah((int)playerX, (int)playerY, isMoving);
         }
 
-        // Отрисовка врагов (Z-Buffer)
-        for (int i = 0; i < 3; i++) {
-            if (enemies[i].alive) {
-                float dx = enemies[i].x - playerX;
-                float dy = enemies[i].y - playerY;
-                float dist = sqrtf(dx*dx + dy*dy);
-                
-                float angleToEnemy = atan2f(dy, dx) - playerAngle;
-                while (angleToEnemy > M_PI) angleToEnemy -= 2*M_PI;
-                while (angleToEnemy < -M_PI) angleToEnemy += 2*M_PI;
-
-                if (fabs(angleToEnemy) < 0.8f && dist > 0.2f) {
-                    int screenX = SCREEN_W / 2 + (int)(angleToEnemy * SCREEN_W / 1.2f);
-                    int spriteHeight = (int)(SCREEN_H / dist);
-                    int spriteWidth = spriteHeight;
-
-                    for (int sx = screenX - spriteWidth/2; sx < screenX + spriteWidth/2; sx++) {
-                        if (sx >= 0 && sx < SCREEN_W) {
-                            if (dist < zBuffer[sx]) {
-                                // Рисуем зараженного
-                                drawRect(sx, SCREEN_H/2 - spriteHeight/2, 1, spriteHeight, 0xFF0000AA);
-                            }
-                        }
-                    }
-                }
+        // Затемнение (эффект перехода)
+        if (isTransitioning) {
+            int alpha = (transitionTimer < 15) ? (transitionTimer * 15) : ((30 - transitionTimer) * 15);
+            for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) {
+                unsigned int c = frameBuffer[i];
+                unsigned int r = ((c >> 0) & 0xFF) * (255 - alpha) / 255;
+                unsigned int g = ((c >> 8) & 0xFF) * (255 - alpha) / 255;
+                unsigned int b = ((c >> 16) & 0xFF) * (255 - alpha) / 255;
+                frameBuffer[i] = 0xFF000000 | (b << 16) | (g << 8) | r;
             }
         }
-
-        // Джоэл (в центре)
-        drawJoelSprite(SCREEN_W / 2, SCREEN_H / 2 + 40, 100, isMoving);
-
-        // Интерфейс
-        drawRect(10, 10, playerHealth * 2, 10, 0xFF0000FF);
-        drawRect(10, 25, ammo * 5, 10, 0xFF00FFFF);
 
         // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
