@@ -1,245 +1,143 @@
-#include "raylib.h"
-#include <vector>
-#include <string>
+#include <pspkernel.h>
+#include <pspdebug.h>
+#include <pspctrl.h>
+#include <pspdisplay.h>
+#include <math.h>
+#include <string.h>
 
-const int TILE_SIZE = 40;
-const int MAP_COLS = 20;
-const int MAP_ROWS = 15;
+PSP_MODULE_INFO("LastOfUsPSP", 0, 1, 1);
+PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
-// Структура локации
-struct Room {
-    int map[MAP_ROWS][MAP_COLS];
-    Vector2 doorIn;
-    Vector2 doorOut;
-    Vector2 enemyStart;
+#define SCREEN_W 480
+#define SCREEN_H 272
+#define BUF_WIDTH 512
+#define TILE_SIZE 32
+
+unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
+
+// Карта 15x20 (0 - пол, 1 - стена, 2 - дверь)
+int map[15][20] = {
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
+    {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
+    {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
+    {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,0,2,0,1,0,0,0,0,0,0,0,1}, // 2 - дверь
+    {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
 };
 
-std::vector<Room> rooms;
-int currentRoomIndex = 0;
-bool isTransitioning = false;
-float transitionTimer = 0.0f;
+// Координаты
+float playerX = 100, playerY = 100;
+float ellieX = 80, ellieY = 100;
+float infectedX = 400, infectedY = 300;
 
-Vector2 playerPos = { 100, 100 };
-Vector2 elliePos = { 80, 100 };
-
-// --- ПИКСЕЛЬ-АРТ (16x16) ---
-// 0 - прозрачный, 1 - темный (контур), 2 - кожа, 3 - одежда (Джоэл), 4 - волосы, 5 - рюкзак
-unsigned char joelSprite[16][16] = {
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,4,4,4,4,4,0,0,0,0,0,0,0},
-    {0,0,0,4,4,4,4,4,4,4,0,0,0,0,0,0},
-    {0,0,0,0,2,2,2,2,2,0,0,0,0,0,0,0},
-    {0,0,0,0,2,1,2,1,2,0,0,0,0,0,0,0}, // Глаза
-    {0,0,0,0,3,3,3,3,3,0,0,0,0,0,0,0},
-    {0,0,0,3,3,3,3,3,3,3,3,0,0,0,0,0},
-    {0,0,3,3,5,5,5,5,3,3,3,3,0,0,0,0}, // Рюкзак
-    {0,0,3,3,5,5,5,5,3,3,3,3,0,0,0,0},
-    {0,0,0,3,3,3,3,3,3,3,3,0,0,0,0,0},
-    {0,0,0,0,3,3,3,3,3,0,0,0,0,0,0,0},
-    {0,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0}, // Ноги
-    {0,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0},
-    {0,0,0,1,1,1,0,1,1,1,0,0,0,0,0,0}, // Ботинки
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
-};
-
-// 6 - одежда Элли (красная), 7 - волосы Элли (светлые)
-unsigned char ellieSprite[16][16] = {
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,7,7,7,7,7,0,0,0,0,0,0,0},
-    {0,0,0,7,7,7,7,7,7,7,0,0,0,0,0,0},
-    {0,0,0,0,2,2,2,2,2,0,0,0,0,0,0,0},
-    {0,0,0,0,2,1,2,1,2,0,0,0,0,0,0,0},
-    {0,0,0,0,6,6,6,6,6,0,0,0,0,0,0,0},
-    {0,0,0,6,6,6,6,6,6,6,6,0,0,0,0,0},
-    {0,0,6,6,6,6,6,6,6,6,6,6,0,0,0,0},
-    {0,0,6,6,6,6,6,6,6,6,6,6,0,0,0,0},
-    {0,0,0,6,6,6,6,6,6,6,6,0,0,0,0,0},
-    {0,0,0,0,6,6,6,6,6,0,0,0,0,0,0,0},
-    {0,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0},
-    {0,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0},
-    {0,0,0,1,1,1,0,1,1,1,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
-};
-
-// 8 - грибная плоть (зараженный)
-unsigned char infectedSprite[16][16] = {
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,8,8,8,8,8,0,0,0,0,0,0,0},
-    {0,0,0,8,8,8,8,8,8,8,0,0,0,0,0,0},
-    {0,0,0,8,8,8,8,8,8,8,0,0,0,0,0,0},
-    {0,0,0,8,8,1,1,8,8,8,0,0,0,0,0,0},
-    {0,0,0,8,8,1,1,8,8,8,0,0,0,0,0,0},
-    {0,0,8,8,8,8,8,8,8,8,8,8,0,0,0,0},
-    {0,0,8,8,8,8,8,8,8,8,8,8,0,0,0,0},
-    {0,0,8,8,8,8,8,8,8,8,8,8,0,0,0,0},
-    {0,0,0,8,8,8,8,8,8,8,8,0,0,0,0,0},
-    {0,0,0,0,8,8,8,8,8,0,0,0,0,0,0,0},
-    {0,0,0,0,8,8,0,8,8,0,0,0,0,0,0,0},
-    {0,0,0,0,8,8,0,8,8,0,0,0,0,0,0,0},
-    {0,0,0,8,8,8,0,8,8,8,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
-    {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
-};
-
-// Функция отрисовки спрайта (масштабируем 16x16 в 40x40)
-void DrawSprite(unsigned char sprite[16][16], float x, float y, float scale) {
-    for (int row = 0; row < 16; row++) {
-        for (int col = 0; col < 16; col++) {
-            int pixel = sprite[row][col];
-            if (pixel != 0) {
-                Color c = WHITE;
-                if (pixel == 1) c = BLACK;       // Контур
-                else if (pixel == 2) c = (Color){ 245, 203, 167, 255 }; // Кожа
-                else if (pixel == 3) c = (Color){ 40, 80, 40, 255 };    // Одежда Джоэла
-                else if (pixel == 4) c = (Color){ 80, 50, 30, 255 };    // Волосы Джоэла
-                else if (pixel == 5) c = (Color){ 100, 60, 20, 255 };   // Рюкзак
-                else if (pixel == 6) c = (Color){ 200, 50, 50, 255 };   // Одежда Элли
-                else if (pixel == 7) c = (Color){ 200, 150, 100, 255 }; // Волосы Элли
-                else if (pixel == 8) c = (Color){ 150, 150, 120, 255 }; // Грибница
-
-                DrawRectangle(x + col * scale, y + row * scale, scale, scale, c);
+// Отрисовка прямоугольника (с проверкой границ)
+void drawRect(int x, int y, int w, int h, unsigned int color) {
+    for (int i = y; i < y + h; i++) {
+        for (int j = x; j < x + w; j++) {
+            if (i >= 0 && i < SCREEN_H && j >= 0 && j < SCREEN_W) {
+                frameBuffer[i * BUF_WIDTH + j] = color;
             }
         }
     }
 }
 
-void LoadRooms() {
-    Room room1, room2;
-
-    int map1[MAP_ROWS][MAP_COLS] = {
-        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
-        {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
-        {1,0,0,1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,1},
-        {1,0,0,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,0,3,0,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
-    };
-    for(int y=0; y<MAP_ROWS; y++) for(int x=0; x<MAP_COLS; x++) room1.map[y][x] = map1[y][x];
-    room1.doorOut = { 9 * TILE_SIZE + 20, 10 * TILE_SIZE + 20 };
-    room1.doorIn = { 100, 100 };
-    room1.enemyStart = { 500, 400 };
-
-    int map2[MAP_ROWS][MAP_COLS] = {
-        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,1,1,0,0,1},
-        {1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1},
-        {1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1},
-        {1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,1,1,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-        {1,3,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,1,1,1,1,1,0,0,0,0,0,0,0,1},
-        {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-        {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}
-    };
-    for(int y=0; y<MAP_ROWS; y++) for(int x=0; x<MAP_COLS; x++) room2.map[y][x] = map2[y][x];
-    room2.doorIn = { 2 * TILE_SIZE, 10 * TILE_SIZE };
-    room2.doorOut = { 18 * TILE_SIZE, 2 * TILE_SIZE };
-    room2.enemyStart = { 600, 200 };
-
-    rooms.push_back(room1);
-    rooms.push_back(room2);
+// Отрисовка круга (для зараженного)
+void drawCircle(int cx, int cy, int r, unsigned int color) {
+    for (int y = -r; y <= r; y++) {
+        for (int x = -r; x <= r; x++) {
+            if (x*x + y*y <= r*r) {
+                int px = cx + x, py = cy + y;
+                if (px >= 0 && px < SCREEN_W && py >= 0 && py < SCREEN_H) {
+                    frameBuffer[py * BUF_WIDTH + px] = color;
+                }
+            }
+        }
+    }
 }
 
 int main() {
-    InitWindow(800, 600, "The Last of Us 2D - Pixel Art");
-    SetTargetFPS(60);
+    sceCtrlSetSamplingCycle(0);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    SceCtrlData pad;
 
-    LoadRooms();
+    while (1) {
+        sceCtrlReadBufferPositive(&pad, 1);
+        
+        // Очистка экрана (темный фон)
+        for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF151515;
 
-    while (!WindowShouldClose()) {
-        float dt = GetFrameTime();
+        // 1. Движение игрока
+        float speed = 2.5f;
+        if (pad.Buttons & PSP_CTRL_LEFT) playerX -= speed;
+        if (pad.Buttons & PSP_CTRL_RIGHT) playerX += speed;
+        if (pad.Buttons & PSP_CTRL_UP) playerY -= speed;
+        if (pad.Buttons & PSP_CTRL_DOWN) playerY += speed;
 
-        if (!isTransitioning) {
-            // Движение
-            if (IsKeyDown(KEY_W)) playerPos.y -= 150 * dt;
-            if (IsKeyDown(KEY_S)) playerPos.y += 150 * dt;
-            if (IsKeyDown(KEY_A)) playerPos.x -= 150 * dt;
-            if (IsKeyDown(KEY_D)) playerPos.x += 150 * dt;
-
-            // Коллизии со стенами (упрощенно)
-            Room& currentRoom = rooms[currentRoomIndex];
-            int gridX = (int)(playerPos.x + 20) / TILE_SIZE;
-            int gridY = (int)(playerPos.y + 20) / TILE_SIZE;
-            if (currentRoom.map[gridY][gridX] == 1) {
-                // Откат
-                if (IsKeyDown(KEY_W)) playerPos.y += 5;
-                if (IsKeyDown(KEY_S)) playerPos.y -= 5;
-                if (IsKeyDown(KEY_A)) playerPos.x += 5;
-                if (IsKeyDown(KEY_D)) playerPos.x -= 5;
-            }
-
-            // Переход через дверь
-            if (CheckCollisionPointRec(playerPos, (Rectangle){ currentRoom.doorOut.x - 20, currentRoom.doorOut.y - 20, 60, 60 })) {
-                isTransitioning = true;
-                transitionTimer = 0.0f;
-            }
+        // Коллизии (упрощенно)
+        int gx = (int)(playerX / TILE_SIZE);
+        int gy = (int)(playerY / TILE_SIZE);
+        if (map[gy][gx] == 1) {
+            if (pad.Buttons & PSP_CTRL_LEFT) playerX += speed;
+            if (pad.Buttons & PSP_CTRL_RIGHT) playerX -= speed;
+            if (pad.Buttons & PSP_CTRL_UP) playerY += speed;
+            if (pad.Buttons & PSP_CTRL_DOWN) playerY -= speed;
         }
 
-        if (isTransitioning) {
-            transitionTimer += dt;
-            if (transitionTimer > 1.0f) {
-                isTransitioning = false;
-                currentRoomIndex = (currentRoomIndex + 1) % rooms.size();
-                playerPos = rooms[currentRoomIndex].doorIn;
-                elliePos = playerPos;
-            }
-        }
-
-        // Элли следует за игроком
-        float dx = playerPos.x - elliePos.x;
-        float dy = playerPos.y - elliePos.y;
+        // 2. Элли следует за игроком
+        float dx = playerX - ellieX;
+        float dy = playerY - ellieY;
         float dist = sqrtf(dx*dx + dy*dy);
-        if (dist > 50) {
-            elliePos.x += (dx / dist) * 140 * dt;
-            elliePos.y += (dy / dist) * 140 * dt;
+        if (dist > 40) {
+            ellieX += (dx / dist) * 2.0f;
+            ellieY += (dy / dist) * 2.0f;
         }
 
-        BeginDrawing();
-        ClearBackground((Color){ 15, 15, 15, 255 });
+        // 3. Зараженный преследует
+        float dx2 = playerX - infectedX;
+        float dy2 = playerY - infectedY;
+        float dist2 = sqrtf(dx2*dx2 + dy2*dy2);
+        if (dist2 > 0) {
+            infectedX += (dx2 / dist2) * 1.0f;
+            infectedY += (dy2 / dist2) * 1.0f;
+        }
 
-        if (isTransitioning) {
-            float alpha = (transitionTimer < 0.5f) ? (transitionTimer * 2) : (2 - transitionTimer * 2);
-            DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, alpha));
-            DrawText("LOADING...", 300, 280, 40, DARKGRAY);
-        } else {
-            Room& currentRoom = rooms[currentRoomIndex];
-            for (int y = 0; y < MAP_ROWS; y++) {
-                for (int x = 0; x < MAP_COLS; x++) {
-                    if (currentRoom.map[y][x] == 1) {
-                        DrawRectangle(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE, (Color){ 30, 30, 30, 255 });
-                        DrawRectangleLines(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE, (Color){ 50, 50, 50, 255 });
-                    } else if (currentRoom.map[y][x] == 3) {
-                        DrawRectangle(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE, BLACK);
-                        DrawRectangleLines(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE, DARKGRAY);
-                    }
+        // --- ОТРИСОВКА ---
+        // Карта (тайлы)
+        for (int y = 0; y < 15; y++) {
+            for (int x = 0; x < 20; x++) {
+                int px = x * TILE_SIZE;
+                int py = y * TILE_SIZE;
+                if (map[y][x] == 1) {
+                    drawRect(px, py, TILE_SIZE, TILE_SIZE, 0xFF333333); // Стена
+                    drawRect(px, py, TILE_SIZE, 2, 0xFF555555); // Блик
+                } else if (map[y][x] == 2) {
+                    drawRect(px, py, TILE_SIZE, TILE_SIZE, 0xFF000000); // Дверь (черная)
+                    drawRect(px, py, TILE_SIZE, 2, 0xFF888888); // Рамка
                 }
             }
-
-            // Отрисовка персонажей
-            DrawSprite(infectedSprite, currentRoom.enemyStart.x, currentRoom.enemyStart.y, 2.5f);
-            DrawSprite(ellieSprite, elliePos.x, elliePos.y, 2.5f);
-            DrawSprite(joelSprite, playerPos.x, playerPos.y, 2.5f);
         }
 
-        EndDrawing();
-    }
+        // Зараженный (красный)
+        drawCircle((int)infectedX + 15, (int)infectedY + 15, 12, 0xFF4444AA);
+        
+        // Элли (серая)
+        drawRect((int)ellieX, (int)ellieY, 20, 20, 0xFFAAAAAA);
+        
+        // Джоэл (зеленый)
+        drawRect((int)playerX, (int)playerY, 20, 20, 0xFF336633);
 
-    CloseWindow();
+        // Вывод на экран
+        sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
+        sceDisplayWaitVblankStart();
+    }
     return 0;
 }
