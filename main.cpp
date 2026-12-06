@@ -47,12 +47,11 @@ float playerX = 12.0f, playerY = 12.0f;
 float playerAngle = 0.0f;
 int playerHealth = 100;
 int ammo = 15;
+float bobTimer = 0.0f; // Для покачивания камеры
 
-// Зараженные
 struct Enemy { float x, y; int alive; };
 Enemy enemies[3] = { {5, 5, 1}, {18, 18, 1}, {20, 5, 1} };
 
-// Пули
 struct Bullet { float x, y, dx, dy; int life; };
 Bullet bullets[10];
 
@@ -66,18 +65,12 @@ void drawRect(int x, int y, int w, int h, unsigned int color) {
     }
 }
 
-// Отрисовка пиксельного Джоэла
 void drawJoel(int px, int py) {
-    // Рюкзак (темно-коричневый)
-    drawRect(px + 8, py, 24, 30, 0xFF2B1B10);
-    // Куртка (зеленая)
-    drawRect(px, py + 25, 40, 25, 0xFF3E5C3E);
-    // Рукав (правая рука)
-    drawRect(px + 35, py + 25, 10, 20, 0xFF3E5C3E);
-    // Голова (волосы)
-    drawRect(px + 12, py - 12, 16, 15, 0xFF4A3B2A);
-    // Шея/кожа
-    drawRect(px + 15, py - 2, 10, 5, 0xFFD2A679);
+    drawRect(px + 8, py, 24, 30, 0xFF2B1B10); // Рюкзак
+    drawRect(px, py + 25, 40, 25, 0xFF3E5C3E); // Куртка
+    drawRect(px + 35, py + 25, 10, 20, 0xFF3E5C3E); // Рукав
+    drawRect(px + 12, py - 12, 16, 15, 0xFF4A3B2A); // Голова
+    drawRect(px + 15, py - 2, 10, 5, 0xFFD2A679); // Шея
 }
 
 int main() {
@@ -90,30 +83,33 @@ int main() {
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
 
-        // 1. СКАЙБОКС (Серо-зеленый, пасмурный)
+        // Скайбокс
         for (int y = 0; y < SCREEN_H / 2; y++) {
             for (int x = 0; x < SCREEN_W; x++) {
-                // Сверху темно-серый, к горизонту светлее
                 unsigned int c = 0xFF1A1A1A + (y * 2);
                 frameBuffer[y * BUF_WIDTH + x] = c;
             }
         }
-        // Земля
         for (int y = SCREEN_H / 2; y < SCREEN_H; y++) {
             for (int x = 0; x < SCREEN_W; x++) {
                 frameBuffer[y * BUF_WIDTH + x] = 0xFF111111;
             }
         }
 
-        // 2. Управление
+        // Управление
         float moveSpeed = 0.04f;
         float rotSpeed = 0.04f;
         float moveX = 0, moveY = 0;
+        int isMoving = 0;
 
-        if (pad.Ly < 64) { moveX = cosf(playerAngle) * moveSpeed; moveY = sinf(playerAngle) * moveSpeed; }
-        if (pad.Ly > 192) { moveX = -cosf(playerAngle) * moveSpeed; moveY = -sinf(playerAngle) * moveSpeed; }
+        if (pad.Ly < 64) { moveX = cosf(playerAngle) * moveSpeed; moveY = sinf(playerAngle) * moveSpeed; isMoving = 1; }
+        if (pad.Ly > 192) { moveX = -cosf(playerAngle) * moveSpeed; moveY = -sinf(playerAngle) * moveSpeed; isMoving = 1; }
         if (pad.Lx < 64) playerAngle -= rotSpeed;
         if (pad.Lx > 192) playerAngle += rotSpeed;
+
+        // Покачивание камеры (Bobbing)
+        if (isMoving) bobTimer += 0.2f;
+        float cameraBob = sinf(bobTimer) * 2.0f; // Смещение по Y
 
         // Коллизии
         float nextX = playerX + moveX;
@@ -128,9 +124,9 @@ int main() {
                 if (bullets[i].life <= 0) {
                     bullets[i].x = playerX;
                     bullets[i].y = playerY;
-                    bullets[i].dx = cosf(playerAngle) * 0.2f;
-                    bullets[i].dy = sinf(playerAngle) * 0.2f;
-                    bullets[i].life = 30;
+                    bullets[i].dx = cosf(playerAngle) * 0.15f;
+                    bullets[i].dy = sinf(playerAngle) * 0.15f;
+                    bullets[i].life = 20;
                     ammo--;
                     break;
                 }
@@ -139,7 +135,7 @@ int main() {
         }
         if (shotTimer > 0) shotTimer--;
 
-        // 3. Обновление пуль
+        // Пули
         for (int i = 0; i < 10; i++) {
             if (bullets[i].life > 0) {
                 bullets[i].x += bullets[i].dx;
@@ -148,23 +144,34 @@ int main() {
             }
         }
 
-        // 4. Зараженные
+        // Враги (ИИ)
         for (int i = 0; i < 3; i++) {
             if (enemies[i].alive) {
                 float dx = playerX - enemies[i].x;
                 float dy = playerY - enemies[i].y;
                 float dist = sqrtf(dx*dx + dy*dy);
-                if (dist < 5.0f) {
-                    enemies[i].x += (dx / dist) * 0.01f;
-                    enemies[i].y += (dy / dist) * 0.01f;
+                if (dist < 6.0f) {
+                    enemies[i].x += (dx / dist) * 0.015f;
+                    enemies[i].y += (dy / dist) * 0.015f;
                 }
-                if (dist < 0.8f) playerHealth -= 1; // Урон
+                if (dist < 0.8f) playerHealth -= 1;
+
+                // Попадание пули
+                for (int b = 0; b < 10; b++) {
+                    if (bullets[b].life > 0) {
+                        if (fabs(bullets[b].x - enemies[i].x) < 0.5f && fabs(bullets[b].y - enemies[i].y) < 0.5f) {
+                            enemies[i].alive = 0;
+                            bullets[b].life = 0;
+                        }
+                    }
+                }
             }
         }
 
-        // 5. Raycasting
+        // Рендер стен
         float cameraX = playerX - cosf(playerAngle) * 1.5f;
         float cameraY = playerY - sinf(playerAngle) * 1.5f;
+        float horizonY = SCREEN_H / 2 + cameraBob; // Смещение горизонта
 
         for (int x = 0; x < SCREEN_W; x++) {
             float camPlane = 2 * x / (float)SCREEN_W - 1;
@@ -194,16 +201,15 @@ int main() {
             else           perpWallDist = (mapY - cameraY + (1 - stepY) / 2) / rayDirY;
 
             int lineHeight = (int)(SCREEN_H / perpWallDist);
-            int drawStart = -lineHeight / 2 + SCREEN_H / 2 + (int)(0.3f * 100 / perpWallDist);
+            int drawStart = -lineHeight / 2 + (int)horizonY + (int)(0.3f * 100 / perpWallDist);
             if(drawStart < 0) drawStart = 0;
-            int drawEnd = lineHeight / 2 + SCREEN_H / 2 + (int)(0.3f * 100 / perpWallDist);
+            int drawEnd = lineHeight / 2 + (int)horizonY + (int)(0.3f * 100 / perpWallDist);
             if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
 
             unsigned int baseColor = (side == 0) ? 0xFFAA8888 : 0xFF886666;
             if (perpWallDist > 5) baseColor = 0xFF443333;
             
             for (int y = drawStart; y < drawEnd; y++) {
-                // Швы кирпича
                 if (y % 8 == 0 || (x + (y / 8) * 4) % 8 == 0) {
                     frameBuffer[y * BUF_WIDTH + x] = 0xFF222222;
                 } else {
@@ -212,40 +218,39 @@ int main() {
             }
         }
 
-        // 6. Отрисовка врагов (Проецируем на экран)
+        // Отрисовка врагов (Проекция)
         for (int i = 0; i < 3; i++) {
             if (enemies[i].alive) {
                 float dx = enemies[i].x - cameraX;
                 float dy = enemies[i].y - cameraY;
                 float dist = sqrtf(dx*dx + dy*dy);
                 
-                // Угол к врагу
                 float angleToEnemy = atan2f(dy, dx) - playerAngle;
-                while (angleToEnemy > PI) angleToEnemy -= 2*PI;
-                while (angleToEnemy < -PI) angleToEnemy += 2*PI;
+                // ИСПОЛЬЗУЕМ M_PI ВМЕСТО PI
+                while (angleToEnemy > M_PI) angleToEnemy -= 2*M_PI;
+                while (angleToEnemy < -M_PI) angleToEnemy += 2*M_PI;
 
-                // Если враг в поле зрения
                 if (fabs(angleToEnemy) < 0.8f && dist > 0.2f) {
                     int screenX = SCREEN_W / 2 + (int)(angleToEnemy * SCREEN_W / 1.2f);
                     int spriteHeight = (int)(SCREEN_H / dist);
                     int spriteWidth = spriteHeight;
 
-                    // Рисуем зараженного (красный силуэт)
-                    drawRect(screenX - spriteWidth/2, SCREEN_H/2 - spriteHeight/2, spriteWidth, spriteHeight, 0xFF0000AA);
+                    // Рисуем врага
+                    drawRect(screenX - spriteWidth/2, (int)horizonY - spriteHeight/2, spriteWidth, spriteHeight, 0xFF0000AA);
                 }
             }
         }
 
-        // 7. Интерфейс (Здоровье и патроны)
-        drawRect(10, 10, playerHealth * 2, 10, 0xFF0000FF); // HP
-        drawRect(10, 25, ammo * 5, 10, 0xFF00FFFF); // Ammo
+        // Интерфейс
+        drawRect(10, 10, playerHealth * 2, 10, 0xFF0000FF);
+        drawRect(10, 25, ammo * 5, 10, 0xFF00FFFF);
 
-        // 8. Джоэл (внизу экрана)
-        drawJoel(SCREEN_W/2 - 20, SCREEN_H - 60);
+        // Джоэл
+        drawJoel(SCREEN_W/2 - 20, SCREEN_H - 60 + (int)cameraBob);
 
-        // Кровь на экране (если мало здоровья)
+        // Кровь
         if (playerHealth < 30) {
-            for (int i = 0; i < 50; i++) {
+            for (int i = 0; i < 100; i++) {
                 int rx = rand() % SCREEN_W;
                 int ry = rand() % SCREEN_H;
                 frameBuffer[ry * BUF_WIDTH + rx] = 0xFF0000FF;
