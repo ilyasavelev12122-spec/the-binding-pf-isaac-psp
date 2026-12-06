@@ -5,7 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-PSP_MODULE_INFO("LastOfUs3D", 0, 1, 1);
+PSP_MODULE_INFO("TheLastOfUs_Prologue", 0, 1, 1);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 #define SCREEN_W 480
@@ -45,6 +45,16 @@ unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
 float playerX = 12.0f, playerY = 12.0f;
 float playerAngle = 0.0f;
+int playerHealth = 100;
+int ammo = 15;
+
+// Зараженные
+struct Enemy { float x, y; int alive; };
+Enemy enemies[3] = { {5, 5, 1}, {18, 18, 1}, {20, 5, 1} };
+
+// Пули
+struct Bullet { float x, y, dx, dy; int life; };
+Bullet bullets[10];
 
 void drawRect(int x, int y, int w, int h, unsigned int color) {
     for (int i = y; i < y + h; i++) {
@@ -56,32 +66,48 @@ void drawRect(int x, int y, int w, int h, unsigned int color) {
     }
 }
 
+// Отрисовка пиксельного Джоэла
+void drawJoel(int px, int py) {
+    // Рюкзак (темно-коричневый)
+    drawRect(px + 8, py, 24, 30, 0xFF2B1B10);
+    // Куртка (зеленая)
+    drawRect(px, py + 25, 40, 25, 0xFF3E5C3E);
+    // Рукав (правая рука)
+    drawRect(px + 35, py + 25, 10, 20, 0xFF3E5C3E);
+    // Голова (волосы)
+    drawRect(px + 12, py - 12, 16, 15, 0xFF4A3B2A);
+    // Шея/кожа
+    drawRect(px + 15, py - 2, 10, 5, 0xFFD2A679);
+}
+
 int main() {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     SceCtrlData pad;
 
+    for (int i = 0; i < 10; i++) bullets[i].life = 0;
+
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
 
-        // --- 1. СКАЙБОКС (Градиент неба) ---
-        // Верх - темно-синий, низ (горизонт) - оранжевый (закат)
-        for (int y = 0; y < SCREEN_H; y++) {
+        // 1. СКАЙБОКС (Серо-зеленый, пасмурный)
+        for (int y = 0; y < SCREEN_H / 2; y++) {
             for (int x = 0; x < SCREEN_W; x++) {
-                if (y < SCREEN_H / 2) {
-                    // Небо (градиент от синего к фиолетовому)
-                    unsigned int skyColor = 0xFF332211 + (y * 3); 
-                    frameBuffer[y * BUF_WIDTH + x] = skyColor;
-                } else {
-                    // Земля/Пол
-                    frameBuffer[y * BUF_WIDTH + x] = 0xFF221100; 
-                }
+                // Сверху темно-серый, к горизонту светлее
+                unsigned int c = 0xFF1A1A1A + (y * 2);
+                frameBuffer[y * BUF_WIDTH + x] = c;
+            }
+        }
+        // Земля
+        for (int y = SCREEN_H / 2; y < SCREEN_H; y++) {
+            for (int x = 0; x < SCREEN_W; x++) {
+                frameBuffer[y * BUF_WIDTH + x] = 0xFF111111;
             }
         }
 
-        // Управление
-        float moveSpeed = 0.05f;
-        float rotSpeed = 0.05f;
+        // 2. Управление
+        float moveSpeed = 0.04f;
+        float rotSpeed = 0.04f;
         float moveX = 0, moveY = 0;
 
         if (pad.Ly < 64) { moveX = cosf(playerAngle) * moveSpeed; moveY = sinf(playerAngle) * moveSpeed; }
@@ -95,13 +121,51 @@ int main() {
         if (map[(int)playerY][(int)nextX] == 0) playerX = nextX;
         if (map[(int)nextY][(int)playerX] == 0) playerY = nextY;
 
-        // Камера сзади и сверху
-        float cameraDist = 1.8f; 
-        float cameraHeight = 0.3f; 
-        float cameraX = playerX - cosf(playerAngle) * cameraDist;
-        float cameraY = playerY - sinf(playerAngle) * cameraDist;
+        // Стрельба
+        static int shotTimer = 0;
+        if ((pad.Buttons & PSP_CTRL_CROSS) && ammo > 0 && shotTimer <= 0) {
+            for (int i = 0; i < 10; i++) {
+                if (bullets[i].life <= 0) {
+                    bullets[i].x = playerX;
+                    bullets[i].y = playerY;
+                    bullets[i].dx = cosf(playerAngle) * 0.2f;
+                    bullets[i].dy = sinf(playerAngle) * 0.2f;
+                    bullets[i].life = 30;
+                    ammo--;
+                    break;
+                }
+            }
+            shotTimer = 10;
+        }
+        if (shotTimer > 0) shotTimer--;
 
-        // --- 2. RAYCASTING (Стены с текстурой) ---
+        // 3. Обновление пуль
+        for (int i = 0; i < 10; i++) {
+            if (bullets[i].life > 0) {
+                bullets[i].x += bullets[i].dx;
+                bullets[i].y += bullets[i].dy;
+                bullets[i].life--;
+            }
+        }
+
+        // 4. Зараженные
+        for (int i = 0; i < 3; i++) {
+            if (enemies[i].alive) {
+                float dx = playerX - enemies[i].x;
+                float dy = playerY - enemies[i].y;
+                float dist = sqrtf(dx*dx + dy*dy);
+                if (dist < 5.0f) {
+                    enemies[i].x += (dx / dist) * 0.01f;
+                    enemies[i].y += (dy / dist) * 0.01f;
+                }
+                if (dist < 0.8f) playerHealth -= 1; // Урон
+            }
+        }
+
+        // 5. Raycasting
+        float cameraX = playerX - cosf(playerAngle) * 1.5f;
+        float cameraY = playerY - sinf(playerAngle) * 1.5f;
+
         for (int x = 0; x < SCREEN_W; x++) {
             float camPlane = 2 * x / (float)SCREEN_W - 1;
             float rayDirX = cosf(playerAngle) - sinf(playerAngle) * camPlane;
@@ -130,44 +194,63 @@ int main() {
             else           perpWallDist = (mapY - cameraY + (1 - stepY) / 2) / rayDirY;
 
             int lineHeight = (int)(SCREEN_H / perpWallDist);
-            int drawStart = -lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
+            int drawStart = -lineHeight / 2 + SCREEN_H / 2 + (int)(0.3f * 100 / perpWallDist);
             if(drawStart < 0) drawStart = 0;
-            int drawEnd = lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
+            int drawEnd = lineHeight / 2 + SCREEN_H / 2 + (int)(0.3f * 100 / perpWallDist);
             if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
 
-            // ТЕКСТУРА КИРПИЧА
-            // Цвет основы
             unsigned int baseColor = (side == 0) ? 0xFFAA8888 : 0xFF886666;
-            // Затемнение по расстоянию
             if (perpWallDist > 5) baseColor = 0xFF443333;
-            else if (perpWallDist > 3) baseColor = 0xFF664444;
-
-            // Рисуем полосы (кирпичи)
+            
             for (int y = drawStart; y < drawEnd; y++) {
-                // Горизонтальные швы каждые 8 пикселей
-                if (y % 8 == 0) {
-                    frameBuffer[y * BUF_WIDTH + x] = 0xFF222222; // Шов (темный)
+                // Швы кирпича
+                if (y % 8 == 0 || (x + (y / 8) * 4) % 8 == 0) {
+                    frameBuffer[y * BUF_WIDTH + x] = 0xFF222222;
                 } else {
-                    // Вертикальные швы (зависит от x и y)
-                    if ((x + (y / 8) * 4) % 8 == 0) {
-                        frameBuffer[y * BUF_WIDTH + x] = 0xFF222222; 
-                    } else {
-                        frameBuffer[y * BUF_WIDTH + x] = baseColor;
-                    }
+                    frameBuffer[y * BUF_WIDTH + x] = baseColor;
                 }
             }
         }
 
-        // --- 3. ДЖОЭЛ (Спиной к нам) ---
-        int px = SCREEN_W / 2 - 20;
-        int py = SCREEN_H - 60;
-        
-        // Рюкзак
-        drawRect(px + 5, py, 30, 30, 0xFF4A2A1A);
-        // Куртка
-        drawRect(px, py + 25, 40, 30, 0xFF336633);
-        // Голова
-        drawRect(px + 12, py - 15, 16, 15, 0xFF8B4513);
+        // 6. Отрисовка врагов (Проецируем на экран)
+        for (int i = 0; i < 3; i++) {
+            if (enemies[i].alive) {
+                float dx = enemies[i].x - cameraX;
+                float dy = enemies[i].y - cameraY;
+                float dist = sqrtf(dx*dx + dy*dy);
+                
+                // Угол к врагу
+                float angleToEnemy = atan2f(dy, dx) - playerAngle;
+                while (angleToEnemy > PI) angleToEnemy -= 2*PI;
+                while (angleToEnemy < -PI) angleToEnemy += 2*PI;
+
+                // Если враг в поле зрения
+                if (fabs(angleToEnemy) < 0.8f && dist > 0.2f) {
+                    int screenX = SCREEN_W / 2 + (int)(angleToEnemy * SCREEN_W / 1.2f);
+                    int spriteHeight = (int)(SCREEN_H / dist);
+                    int spriteWidth = spriteHeight;
+
+                    // Рисуем зараженного (красный силуэт)
+                    drawRect(screenX - spriteWidth/2, SCREEN_H/2 - spriteHeight/2, spriteWidth, spriteHeight, 0xFF0000AA);
+                }
+            }
+        }
+
+        // 7. Интерфейс (Здоровье и патроны)
+        drawRect(10, 10, playerHealth * 2, 10, 0xFF0000FF); // HP
+        drawRect(10, 25, ammo * 5, 10, 0xFF00FFFF); // Ammo
+
+        // 8. Джоэл (внизу экрана)
+        drawJoel(SCREEN_W/2 - 20, SCREEN_H - 60);
+
+        // Кровь на экране (если мало здоровья)
+        if (playerHealth < 30) {
+            for (int i = 0; i < 50; i++) {
+                int rx = rand() % SCREEN_W;
+                int ry = rand() % SCREEN_H;
+                frameBuffer[ry * BUF_WIDTH + rx] = 0xFF0000FF;
+            }
+        }
 
         // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
