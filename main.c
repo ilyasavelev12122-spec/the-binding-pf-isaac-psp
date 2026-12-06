@@ -14,16 +14,32 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 
 unsigned int __attribute__((aligned(16))) frameBuffer[BUF_WIDTH * SCREEN_H];
 
-// Цвета (в формате 0xAABBGGRR)
-#define COLOR_BG 0xFF222222
-#define COLOR_WALL 0xFF444444
-#define COLOR_FLOOR 0xFF333333
-#define COLOR_CARPET 0xFF2A1A4A
-#define COLOR_WINDOW 0xFFAA8800
-#define COLOR_SKIN 0xFFCBE5F5
-#define COLOR_HAIR 0xFF1A2A4A
-#define COLOR_SHIRT 0xFF3C40E7
-#define COLOR_PANTS 0xFF502C3E
+// Цвета
+#define COLOR_BG 0xFFD0D0D0      // Светло-серый (стены)
+#define COLOR_FLOOR 0xFFA0A0A0   // Пол
+#define COLOR_CARPET 0xFF502A3A  // Ковровая дорожка
+#define COLOR_WINDOW 0xFF00AAFF  // Окна
+#define COLOR_SEAT 0xFF666666    // Кресло
+#define COLOR_SKIN 0xFFF5CBA7    // Кожа
+#define COLOR_HAIR 0xFF4A2A1A    // Волосы
+#define COLOR_SHIRT 0xFFE74C3C   // Красная футболка
+#define COLOR_PANTS 0xFF2C3E50   // Синие джинсы
+#define COLOR_PASSERBY 0xFF888888 // Серые прохожие
+
+// Выбранный предмет (0 - багаж, 1 - еда, 2 - напиток, 3 - ремень)
+int selectedItem = 0;
+int isSelecting = 0; // Флаг, что мы выбираем предмет
+
+// Функция рисования прямоугольника
+void drawRect(int x, int y, int w, int h, unsigned int color) {
+    for (int i = y; i < y + h; i++) {
+        for (int j = x; j < x + w; j++) {
+            if (i >= 0 && i < SCREEN_H && j >= 0 && j < SCREEN_W) {
+                frameBuffer[i * BUF_WIDTH + j] = color;
+            }
+        }
+    }
+}
 
 int main() {
     sceCtrlSetSamplingCycle(0);
@@ -33,12 +49,10 @@ int main() {
     int score = 0;
     int currentPassenger = 0;
     int maxPassengers = 5;
-    int gameState = 0;
-    
-    // Анимация прохожих
-    float passerbyX = -50.0f;
-    int passerbyDir = 1;
-    int passerbyColor = 0xFF888888;
+
+    // Прохожие
+    float passerbyX[3] = {-100.0f, -200.0f, -300.0f};
+    int passerbyDir[3] = {1, 1, 1};
 
     while (1) {
         sceCtrlReadBufferPositive(&pad, 1);
@@ -46,113 +60,92 @@ int main() {
         // Очистка экрана
         for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = COLOR_BG;
 
-        // 1. Рисуем задник (стены, пол, окна)
-        for (int y = 0; y < SCREEN_H; y++) {
-            for (int x = 0; x < SCREEN_W; x++) {
-                if (y < 50) frameBuffer[y * BUF_WIDTH + x] = COLOR_WALL; // Верхняя стена
-                else if (y > 200) frameBuffer[y * BUF_WIDTH + x] = COLOR_FLOOR; // Пол
-            }
-        }
-        // Ковровая дорожка
-        for (int y = 220; y < 260; y++) {
-            for (int x = 0; x < SCREEN_W; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = COLOR_CARPET;
-            }
-        }
+        // 1. Фон (Салон)
+        drawRect(0, 0, SCREEN_W, 50, 0xFFB0B0B0); // Потолок
+        drawRect(0, 200, SCREEN_W, 72, COLOR_FLOOR); // Пол
+        drawRect(0, 220, SCREEN_W, 40, COLOR_CARPET); // Дорожка
+        
         // Окна
         for (int i = 0; i < 4; i++) {
-            for (int y = 60; y < 140; y++) {
-                for (int x = 40 + i * 120; x < 100 + i * 120; x++) {
-                    frameBuffer[y * BUF_WIDTH + x] = COLOR_WINDOW;
-                }
+            drawRect(40 + i * 120, 60, 60, 80, COLOR_WINDOW);
+            drawRect(40 + i * 120, 60, 60, 10, 0xFFFFFFFF); // Блик
+        }
+
+        // 2. Прохожие (если не выбираем предмет)
+        if (!isSelecting) {
+            for (int i = 0; i < 3; i++) {
+                passerbyX[i] += passerbyDir[i] * 1.5f;
+                if (passerbyX[i] > SCREEN_W + 50) passerbyX[i] = -50;
+                if (passerbyX[i] < -50) passerbyX[i] = SCREEN_W + 50;
+                
+                // Рисуем детализированного прохожего (сбоку)
+                int px = (int)passerbyX[i];
+                int py = 150;
+                // Голова
+                drawRect(px + 10, py, 15, 15, 0xFF222222);
+                // Тело
+                drawRect(px + 5, py + 15, 25, 30, COLOR_PASSERBY);
+                // Руки
+                drawRect(px, py + 20, 5, 15, COLOR_PASSERBY);
+                drawRect(px + 30, py + 20, 5, 15, COLOR_PASSERBY);
+                // Ноги
+                drawRect(px + 8, py + 45, 8, 20, 0xFF333333);
+                drawRect(px + 20, py + 45, 8, 20, 0xFF333333);
             }
         }
 
-        // 2. Рисуем прохожих (силуэты в проходе)
-        passerbyX += passerbyDir * 2.0f;
-        if (passerbyX > SCREEN_W + 50) { passerbyX = -50; passerbyDir = 1; }
-        if (passerbyX < -50) { passerbyX = SCREEN_W + 50; passerbyDir = -1; }
-        
-        for (int y = 150; y < 220; y++) {
-            for (int x = (int)passerbyX; x < (int)passerbyX + 20; x++) {
-                if (x >= 0 && x < SCREEN_W) {
-                    frameBuffer[y * BUF_WIDTH + x] = passerbyColor;
-                }
-            }
-        }
+        // 3. Пассажир (Вид сбоку)
+        if (currentPassenger < maxPassengers) {
+            int px = SCREEN_W / 2 - 30;
+            int py = 140;
 
-        // 3. Рисуем пассажира в кресле (перед нами)
-        int px = SCREEN_W / 2 - 40; // Центр экрана
-        int py = 160;
-        
-        // Кресло
-        for (int y = py - 10; y < py + 60; y++) {
-            for (int x = px - 20; x < px + 60; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = 0xFF555555; 
-            }
-        }
+            // Кресло
+            drawRect(px - 20, py - 20, 100, 80, COLOR_SEAT);
+            drawRect(px - 30, py + 60, 120, 20, 0xFF555555);
 
-        // Тело пассажира
-        for (int y = py; y < py + 40; y++) {
-            for (int x = px + 10; x < px + 40; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = COLOR_SHIRT;
-            }
-        }
-        // Голова
-        for (int y = py - 20; y < py + 10; y++) {
-            for (int x = px + 15; x < px + 35; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = COLOR_SKIN;
-            }
-        }
-        // Волосы
-        for (int y = py - 25; y < py - 15; y++) {
-            for (int x = px + 12; x < px + 38; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = COLOR_HAIR;
-            }
-        }
+            // Пассажир (Профиль)
+            // Нога
+            drawRect(px + 10, py + 40, 40, 20, COLOR_PANTS);
+            drawRect(px + 45, py + 40, 15, 30, COLOR_PANTS);
+            drawRect(px + 40, py + 65, 20, 10, 0xFF555555); // Обувь
+            
+            // Тело
+            drawRect(px + 5, py, 30, 40, COLOR_SHIRT);
+            
+            // Рука
+            drawRect(px + 30, py + 15, 20, 10, COLOR_SKIN);
+            
+            // Голова (В профиль)
+            drawRect(px + 10, py - 25, 20, 25, COLOR_SKIN);
+            // Волосы (сзади)
+            drawRect(px + 5, py - 30, 15, 15, COLOR_HAIR);
+            // Глаз
+            drawRect(px + 25, py - 15, 4, 4, 0xFF000000);
 
-        // 4. Отрисовка заказа (геометрические фигуры вместо смайликов)
-        int order = currentPassenger % 4;
-        int bx = px + 20; // Центр облачка
-        int by = py - 60;
+            // 4. Отрисовка хотбара внизу
+            drawRect(0, SCREEN_H - 40, SCREEN_W, 40, 0xFF222222);
+            
+            // Иконки в хотбаре
+            // Багаж (X)
+            drawRect(20, SCREEN_H - 30, 20, 20, selectedItem == 0 ? 0xFFFF00 : 0xFF888888);
+            // Еда (O)
+            drawRect(120, SCREEN_H - 30, 20, 20, selectedItem == 1 ? 0xFFFF00 : 0xFF888888);
+            // Напиток (Квадрат)
+            drawRect(220, SCREEN_H - 30, 20, 20, selectedItem == 2 ? 0xFFFF00 : 0xFF888888);
+            // Ремень (Треугольник)
+            drawRect(320, SCREEN_H - 30, 20, 20, selectedItem == 3 ? 0xFFFF00 : 0xFF888888);
 
-        // Белое облачко
-        for (int y = by - 15; y < by + 15; y++) {
-            for (int x = bx - 20; x < bx + 20; x++) {
-                frameBuffer[y * BUF_WIDTH + x] = 0xFFFFFFFF;
-            }
-        }
+            // Логика выбора
+            if (pad.Buttons & PSP_CTRL_CROSS) { selectedItem = 0; isSelecting = 1; }
+            if (pad.Buttons & PSP_CTRL_CIRCLE) { selectedItem = 1; isSelecting = 1; }
+            if (pad.Buttons & PSP_CTRL_SQUARE) { selectedItem = 2; isSelecting = 1; }
+            if (pad.Buttons & PSP_CTRL_TRIANGLE) { selectedItem = 3; isSelecting = 1; }
 
-        if (order == 0) { 
-            // БАГАЖ (Коричневый чемодан)
-            for (int y = by - 5; y < by + 10; y++) {
-                for (int x = bx - 10; x < bx + 10; x++) frameBuffer[y * BUF_WIDTH + x] = 0xFF1A2A5A;
-            }
-        } else if (order == 1) { 
-            // ЕДА (Бургер)
-            for (int y = by - 5; y < by; y++) for (int x = bx - 10; x < bx + 10; x++) frameBuffer[y * BUF_WIDTH + x] = 0xFF00AA00;
-            for (int y = by; y < by + 5; y++) for (int x = bx - 10; x < bx + 10; x++) frameBuffer[y * BUF_WIDTH + x] = 0xFF0000AA;
-        } else if (order == 2) { 
-            // НАПИТОК (Стакан)
-            for (int y = by - 5; y < by + 5; y++) {
-                for (int x = bx - 5; x < bx + 5; x++) frameBuffer[y * BUF_WIDTH + x] = 0xFFFF8800;
-            }
-        } else if (order == 3) { 
-            // РЕМЕНЬ (Пряжка)
-            for (int y = by - 2; y < by + 2; y++) {
-                for (int x = bx - 10; x < bx + 10; x++) frameBuffer[y * BUF_WIDTH + x] = 0xFF00FFFF;
-            }
-        }
-
-        // 5. Управление
-        if (gameState == 0) {
-            if (pad.Buttons & PSP_CTRL_CROSS) {
+            // Если выбрали предмет и нажали вверх (или что-то еще) - отдаем
+            if ((pad.Buttons & PSP_CTRL_UP) && isSelecting) {
                 score += 50;
                 currentPassenger++;
-                sceKernelDelayThread(200000);
-            }
-            if (pad.Buttons & PSP_CTRL_CIRCLE) {
-                currentPassenger++;
+                isSelecting = 0; // Сбрасываем выбор
                 sceKernelDelayThread(200000);
             }
         }
