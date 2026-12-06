@@ -81,16 +81,24 @@ int main() {
         if (pad.Lx < 64) playerAngle -= rotSpeed;
         if (pad.Lx > 192) playerAngle += rotSpeed;
 
-        // Коллизии
-        if (map[(int)(playerY)][(int)(playerX + moveX)] == 0) playerX += moveX;
-        if (map[(int)(playerY + moveY)][(int)(playerX)] == 0) playerY += moveY;
+        // ЖЕСТКИЕ КОЛЛИЗИИ (проверяем следующую позицию по X и Y отдельно)
+        float nextX = playerX + moveX;
+        float nextY = playerY + moveY;
+        
+        // Проверка по X
+        if (map[(int)playerY][(int)nextX] == 0) playerX = nextX;
+        // Проверка по Y
+        if (map[(int)nextY][(int)playerX] == 0) playerY = nextY;
 
         // --- ТРЮК ДЛЯ ТРЕТЬЕГО ЛИЦА ---
-        // Камера отодвинута назад от игрока (на 1.5 клетки)
-        float cameraX = playerX - cosf(playerAngle) * 1.5f;
-        float cameraY = playerY - sinf(playerAngle) * 1.5f;
+        // Камера сзади и чуть сверху
+        float cameraDist = 1.8f; // Отодвигаем камеру
+        float cameraHeight = 0.5f; // Поднимаем камеру (эффект наклона)
+        
+        float cameraX = playerX - cosf(playerAngle) * cameraDist;
+        float cameraY = playerY - sinf(playerAngle) * cameraDist;
 
-        // 2. Raycasting (из точки камеры)
+        // 2. Raycasting
         for (int x = 0; x < SCREEN_W; x++) {
             float camPlane = 2 * x / (float)SCREEN_W - 1;
             float rayDirX = cosf(playerAngle) - sinf(playerAngle) * camPlane;
@@ -118,31 +126,44 @@ int main() {
             if (side == 0) perpWallDist = (mapX - cameraX + (1 - stepX) / 2) / rayDirX;
             else           perpWallDist = (mapY - cameraY + (1 - stepY) / 2) / rayDirY;
 
+            // Эффект высоты камеры (наклон)
             int lineHeight = (int)(SCREEN_H / perpWallDist);
-            int drawStart = -lineHeight / 2 + SCREEN_H / 2;
+            int drawStart = -lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
             if(drawStart < 0) drawStart = 0;
-            int drawEnd = lineHeight / 2 + SCREEN_H / 2;
+            int drawEnd = lineHeight / 2 + SCREEN_H / 2 + (int)(cameraHeight * 100 / perpWallDist);
             if(drawEnd >= SCREEN_H) drawEnd = SCREEN_H - 1;
 
-            unsigned int color = 0xFFAAAAAA;
-            if (side == 1) color = 0xFF666666;
-            if (perpWallDist > 5) color = 0xFF333333;
-
+            // ТЕКСТУРЫ (Кирпичи)
+            unsigned int color1 = 0xFFAAAAAA; // Светлый
+            unsigned int color2 = 0xFF777777; // Темный
+            if (side == 1) { color1 = 0xFF666666; color2 = 0xFF444444; } // Другая сторона
+            
+            // Рисуем полосами (имитация кирпича)
             for (int y = drawStart; y < drawEnd; y++) {
-                frameBuffer[y * BUF_WIDTH + x] = color;
+                if ((y / 8) % 2 == 0) frameBuffer[y * BUF_WIDTH + x] = color1;
+                else frameBuffer[y * BUF_WIDTH + x] = color2;
+                
+                // Затемнение вдали
+                if (perpWallDist > 4) frameBuffer[y * BUF_WIDTH + x] = 0xFF222222;
             }
         }
 
         // 3. Отрисовка Джоэла (Спиной к нам, в центре)
-        int px = SCREEN_W / 2;
-        int py = SCREEN_H - 40;
+        // Чем дальше камера, тем меньше Джоэл (масштабируем)
+        int joelW = 40;
+        int joelH = 50;
+        int px = SCREEN_W / 2 - joelW / 2;
+        int py = SCREEN_H - joelH + 10;
 
         // Рюкзак (коричневый)
-        drawRect(px - 15, py - 10, 30, 40, 0xFF4A2A1A);
-        // Тело (зеленая куртка)
-        drawRect(px - 20, py + 30, 40, 20, 0xFF336633);
-        // Голова (сзади)
-        drawRect(px - 10, py - 25, 20, 15, 0xFF8B4513);
+        drawRect(px + 5, py, 30, 30, 0xFF4A2A1A);
+        // Тело (куртка)
+        drawRect(px, py + 25, 40, 25, 0xFF336633);
+        // Голова
+        drawRect(px + 12, py - 10, 16, 15, 0xFF8B4513);
+        // Руки
+        drawRect(px - 5, py + 25, 10, 20, 0xFF336633);
+        drawRect(px + 35, py + 25, 10, 20, 0xFF336633);
 
         // Вывод
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
