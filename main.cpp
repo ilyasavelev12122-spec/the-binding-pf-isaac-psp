@@ -45,32 +45,24 @@ void drawLine(int x0, int y0, int x1, int y1, unsigned int color) {
 }
 
 void drawRoom() {
-    // Очистка (темный фон)
     for (int i = 0; i < BUF_WIDTH * SCREEN_H; i++) frameBuffer[i] = 0xFF0A0A0A;
-
-    // Потолок
     drawRect(0, 0, SCREEN_W, 80, 0xFF151515);
     
-    // Левая стена (с наклоном)
     for (int y = 0; y < SCREEN_H; y++) {
         int x = 80 - (y * 80 / SCREEN_H); 
         drawLine(x, y, x + 80, y, 0xFF222222);
     }
-    // Правая стена
     for (int y = 0; y < SCREEN_H; y++) {
         int x = 400 + (y * 80 / SCREEN_H);
         drawLine(x, y, x - 80, y, 0xFF222222);
     }
 
-    // Пол (светлее)
     for (int i = 0; i < 100; i++) {
         int y = 150 + i;
         int x = 80 - (i * 80 / 100);
         int w = 320 + (i * 160 / 100);
         drawRect(x, y, w, 1, 0xFF1A1A1A);
     }
-
-    // Ковровая дорожка (темно-красная)
     for (int i = 0; i < 50; i++) {
         int y = 180 + i;
         int x = 200 - (i * 20 / 50);
@@ -78,29 +70,19 @@ void drawRoom() {
         drawRect(x, y, w, 1, 0xFF551111);
     }
 
-    // Дверь в конце (темная)
     drawRect(210, 120, 60, 80, 0xFF000000);
-    // Ручка двери
     drawRect(260, 150, 5, 5, 0xFFAAAAAA);
 }
 
 void drawSarah(int x, int y, int moving) {
-    // Тень (падает на пол)
     drawRect(x - 12, y + 18, 24, 6, 0x88000000);
-    
-    // Ноги
     int legOffset = moving ? (int)(sinf(walkTimer) * 4) : 0;
     drawRect(x - 6, y + 10, 5, 10 + legOffset, 0xFF2B1B10);
     drawRect(x + 1, y + 10, 5, 10 - legOffset, 0xFF2B1B10);
-
-    // Тело
     drawRect(x - 10, y - 10, 20, 20, 0xFFCC8888); 
     drawRect(x - 15, y - 5, 5, 15, 0xFFCC8888);
     drawRect(x + 10, y - 5, 5, 15, 0xFFCC8888);
-    
-    // Голова
     drawRect(x - 7, y - 25, 14, 15, 0xFFD2A679);
-    // Волосы
     drawRect(x - 8, y - 28, 16, 5, 0xFF4A3B2A);
 }
 
@@ -109,22 +91,8 @@ int main() {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     SceCtrlData pad;
 
-    // Переменные для таймера (для 30 FPS)
-    uint64_t lastTime = sceKernelGetProcessTimeWide();
-    uint64_t frameTime = 33333; // 33.333 мс (30 FPS)
-
     while (1) {
-        // Проверка на 30 FPS
-        uint64_t currentTime = sceKernelGetProcessTimeWide();
-        if (currentTime - lastTime < frameTime) {
-            // Если кадр прошел слишком быстро, ждем
-            sceKernelDelayThread(1000);
-            continue;
-        }
-        lastTime = currentTime;
-
         sceCtrlReadBufferPositive(&pad, 1);
-
         drawRoom();
 
         float moveX = 0, moveY = 0;
@@ -148,9 +116,12 @@ int main() {
 
         drawSarah((int)playerX, (int)playerY, isMoving);
 
-        // Вывод
+        // Вывод на экран
         sceDisplaySetFrameBuf(frameBuffer, BUF_WIDTH, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
+        
+        // Задержка для стабильности (примерно 30 FPS)
+        sceKernelDelayThread(16000);
     }
     return 0;
 }
